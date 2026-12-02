@@ -785,6 +785,7 @@
                 <p>1. {{ $t('m.General_Judge_Mode_Tips') }}</p>
                 <p>2. {{ $t('m.Special_Judge_Mode_Tips') }}</p>
                 <p>3. {{ $t('m.Interactive_Judge_Mode_Tips') }}</p>
+                <p>4. {{ $t('m.Multi_Pass_Judge_Mode_Tips') }}</p>
                 <i
                   slot="reference"
                   class="el-icon-question"
@@ -807,20 +808,39 @@
                   <el-radio label="interactive">{{
                     $t('m.Interactive_Judge')
                   }}</el-radio>
+                  <el-radio label="multi-pass">{{
+                    $t('m.Multi_Pass_Judge')
+                  }}</el-radio>
                 </el-radio-group>
               </el-col>
+            </el-form-item>
+            <el-form-item
+              v-if="problem.judgeMode == 'multi-pass'"
+              :label="$t('m.Multi_Pass_Max_Passes')"
+            >
+              <el-input-number
+                v-model="problem.maxPasses"
+                :min="2"
+                :max="16"
+                :step="1"
+                size="small"
+              ></el-input-number>
             </el-form-item>
             <el-form-item v-if="problem.judgeMode != 'default'">
               <Accordion :title="
                   problem.judgeMode == 'spj'
                     ? $t('m.Special_Judge_Code')
-                    : $t('m.Interactive_Judge_Code')
+                    : problem.judgeMode == 'multi-pass'
+                      ? $t('m.Multi_Pass_Judge_Code')
+                      : $t('m.Interactive_Judge_Code')
                 ">
                 <template slot="header">
                   <span style="margin-right:5px;">{{
                       problem.judgeMode == 'spj'
                         ? $t('m.SPJ_Language')
-                        : $t('m.Interactive_Language')
+                        : problem.judgeMode == 'multi-pass'
+                          ? $t('m.Multi_Pass_Language')
+                          : $t('m.Interactive_Language')
                     }}：</span>
                   <el-radio-group v-model="problem.spjLanguage">
                     <el-tooltip
@@ -981,6 +1001,7 @@ export default {
         isRemoveEndBlank:true,
         openCaseResult: true,
         judgeMode: "default",
+        maxPasses: 2,
         judgeCaseMode: "default",
         userExtraFile: "",
         judgeExtraFile: "",
@@ -1022,6 +1043,7 @@ export default {
       addJudgeExtraFile: false,
       userExtraFile: null,
       judgeExtraFile: null,
+      judgeModeRecord: "default",
       judgeCaseModeRecord: "default",
       sampleIndex: 1,
     };
@@ -1077,6 +1099,7 @@ export default {
         isRemoveEndBlank:true,
         openCaseResult: true,
         judgeMode: "default",
+        maxPasses: 2,
         judgeCaseMode: "default",
         userExtraFile: null,
         judgeExtraFile: null,
@@ -1167,6 +1190,10 @@ export default {
           data.problemId = data.problemId.slice(this.group.shortName.length);
           this.spjRecord.spjLanguage = data.spjLanguage;
           this.spjRecord.spjCode = data.spjCode;
+          if (!data.maxPasses) {
+            data.maxPasses = 2;
+          }
+          this.judgeModeRecord = data.judgeMode || "default";
           this.judgeCaseModeRecord = data.judgeCaseModeRecord;
           this.problem = data;
           this.problem["examples"] = utils.stringToExamples(data.examples);
@@ -1244,6 +1271,16 @@ export default {
       } else if (mode == "interactive") {
         modeName = "Interactive_Judge";
         modeTips = "Interactive_Judge_Mode_Tips";
+      } else if (mode == "multi-pass") {
+        modeName = "Multi_Pass_Judge";
+        modeTips = "Multi_Pass_Judge_Mode_Tips";
+        if (!this.problem.maxPasses || this.problem.maxPasses < 2) {
+          this.problem.maxPasses = 2;
+        }
+        if (this.problem.isFileIO) {
+          this.problem.isFileIO = false;
+          mMessage.warning(this.$i18n.t("m.Multi_Pass_File_IO_Conflict"));
+        }
       }
       const h = this.$createElement;
       this.$msgbox({
@@ -1442,6 +1479,8 @@ export default {
       let apiMethodName = "groupCompileSpj";
       if (this.problem.judgeMode == "interactive") {
         apiMethodName = "groupCompileInteractive";
+      } else if (this.problem.judgeMode == "multi-pass") {
+        apiMethodName = "groupCompileMultiPass";
       }
       api[apiMethodName](data, this.$route.params.groupID).then(
         (res) => {
@@ -1655,9 +1694,14 @@ export default {
       //   mMessage.error(this.error.tags);
       //   return;
       // }
+      if (this.problem.judgeMode == "multi-pass" && this.problem.isFileIO) {
+        this.problem.isFileIO = false;
+        mMessage.warning(this.$i18n.t("m.Multi_Pass_File_IO_Conflict"));
+      }
       let isChangeModeCode =
         this.spjRecord.spjLanguage != this.problem.spjLanguage ||
-        this.spjRecord.spjCode != this.problem.spjCode;
+        this.spjRecord.spjCode != this.problem.spjCode ||
+        this.judgeModeRecord != this.problem.judgeMode;
       if (!this.problem.isRemote) {
         if (this.problem.judgeMode != "default") {
           if (!this.problem.spjCode) {

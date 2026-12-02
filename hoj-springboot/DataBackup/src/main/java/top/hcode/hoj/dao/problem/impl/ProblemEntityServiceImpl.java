@@ -114,6 +114,13 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
         Problem problem = problemDto.getProblem();
         if (Constants.JudgeMode.DEFAULT.getMode().equals(problemDto.getJudgeMode())) {
             problem.setSpjLanguage(null).setSpjCode(null);
+        } else if (Constants.JudgeMode.MULTI_PASS.getMode().equals(problemDto.getJudgeMode())) {
+            if (problem.getMaxPasses() == null) {
+                problem.setMaxPasses(2);
+            }
+            if (Boolean.TRUE.equals(problem.getIsFileIO())) {
+                throw new RuntimeException("Multi-Pass 通信题不支持与 File IO 同时启用！");
+            }
         }
 
         String ojName = "ME";
@@ -398,6 +405,13 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
         if (Constants.JudgeMode.DEFAULT.getMode().equals(problemDto.getJudgeMode())) {
             problem.setSpjLanguage(null)
                     .setSpjCode(null);
+        } else if (Constants.JudgeMode.MULTI_PASS.getMode().equals(problemDto.getJudgeMode())) {
+            if (problem.getMaxPasses() == null) {
+                problem.setMaxPasses(2);
+            }
+            if (Boolean.TRUE.equals(problem.getIsFileIO())) {
+                throw new RuntimeException("Multi-Pass 通信题不支持与 File IO 同时启用！");
+            }
         }
 
         // 设置测试样例的版本号

@@ -431,6 +431,30 @@ public class GroupProblemManager {
         dispatcher.dispatch(Constants.TaskType.COMPILE_INTERACTIVE, compileDTO);
     }
 
+    public void compileMultiPass(CompileDTO compileDTO, Long gid) throws StatusForbiddenException, StatusNotFoundException, StatusFailException {
+        AccountProfile userRolesVo = (AccountProfile) SecurityUtils.getSubject().getPrincipal();
+
+        boolean isRoot = SecurityUtils.getSubject().hasRole("root");
+
+        Group group = groupEntityService.getById(gid);
+
+        if (group == null || group.getStatus() == 1 && !isRoot) {
+            throw new StatusNotFoundException("编译失败，该团队不存在或已被封禁！");
+        }
+
+        if (!isRoot && !groupValidator.isGroupAdmin(userRolesVo.getUid(), gid)) {
+            throw new StatusForbiddenException("对不起，您无权限操作！");
+        }
+
+        if (StringUtils.isEmpty(compileDTO.getCode()) ||
+                StringUtils.isEmpty(compileDTO.getLanguage())) {
+            throw new StatusFailException("参数不能为空！");
+        }
+
+        compileDTO.setToken(judgeToken);
+        dispatcher.dispatch(Constants.TaskType.COMPILE_MULTI_PASS, compileDTO);
+    }
+
     public void changeProblemAuth(Long pid, Integer auth) throws StatusForbiddenException, StatusNotFoundException, StatusFailException {
         AccountProfile userRolesVo = (AccountProfile) SecurityUtils.getSubject().getPrincipal();
 

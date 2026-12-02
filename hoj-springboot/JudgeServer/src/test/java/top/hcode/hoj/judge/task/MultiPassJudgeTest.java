@@ -1,0 +1,422 @@
+package top.hcode.hoj.judge.task;
+
+import cn.hutool.json.JSONArray;
+import cn.hutool.json.JSONObject;
+import org.junit.jupiter.api.Test;
+import top.hcode.hoj.common.exception.SystemError;
+import top.hcode.hoj.judge.SandboxRun;
+import top.hcode.hoj.judge.entity.JudgeDTO;
+import top.hcode.hoj.judge.entity.JudgeGlobalDTO;
+import top.hcode.hoj.judge.entity.LanguageConfig;
+import top.hcode.hoj.util.Constants;
+
+import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * MultiPassJudge 7 项核心单元测试（符合 ICPC / DOMjudge Multi-Pass 标准）
+ */
+public class MultiPassJudgeTest {
+
+    private JudgeDTO createJudgeDTO() {
+        return JudgeDTO.builder()
+                .testCaseNum(1)
+                .testCaseInputPath("/judge/test_case/problem_1001/1.in")
+                .testCaseOutputPath("/judge/test_case/problem_1001/1.ans")
+                .maxOutputSize(64 * 1024 * 1024L)
+                .build();
+    }
+
+    private JudgeGlobalDTO createJudgeGlobalDTO(int maxPasses) {
+        LanguageConfig userRunConfig = new LanguageConfig();
+        userRunConfig.setExeName("main");
+        userRunConfig.setRunCommand("/w/main");
+        userRunConfig.setRunEnvs(Collections.singletonList("PATH=/usr/bin:/bin"));
+
+        LanguageConfig validatorConfig = new LanguageConfig();
+        validatorConfig.setExeName("validator");
+        validatorConfig.setRunCommand("/w/validator");
+        validatorConfig.setRunEnvs(Collections.singletonList("PATH=/usr/bin:/bin"));
+
+        return JudgeGlobalDTO.builder()
+                .problemId(1001L)
+                .judgeMode(Constants.JudgeMode.MULTI_PASS)
+                .userFileId("compiled_user_exe")
+                .testTime(1200L)
+                .maxTime(1000L)
+                .maxMemory(256L)
+                .maxStack(128)
+                .runConfig(userRunConfig)
+                .multiPassRunConfig(validatorConfig)
+                .maxPasses(maxPasses)
+                .build();
+    }
+
+    private JSONArray userResult(String originalStatus, int exitStatus, long timeMs, long memoryKb, String stdoutFileId) {
+        JSONObject obj = new JSONObject();
+        obj.set("originalStatus", originalStatus);
+        obj.set("status", SandboxRun.RESULT_MAP_STATUS.get(originalStatus));
+        obj.set("exitStatus", exitStatus);
+        obj.set("time", timeMs * 1_000_000L);
+        obj.set("memory", memoryKb * 1024L);
+        obj.set("files", new JSONObject().set("stderr", ""));
+        JSONObject fileIds = new JSONObject();
+        if (stdoutFileId != null) {
+            fileIds.set("stdout", stdoutFileId);
+        }
+        obj.set("fileIds", fileIds);
+        return new JSONArray().put(obj);
+    }
+
+    private JSONArray validatorResult(String originalStatus, int exitStatus, String nextPassInId, String feedbackOutId, String judgeMsg, String stderr) {
+        JSONObject obj = new JSONObject();
+        obj.set("originalStatus", originalStatus);
+        obj.set("status", SandboxRun.RESULT_MAP_STATUS.get(originalStatus));
+        obj.set("exitStatus", exitStatus);
+        JSONObject files = new JSONObject();
+        if (judgeMsg != null) {
+            files.set("judgemessage.txt", judgeMsg);
+        }
+        if (stderr != null) {
+            files.set("stderr", stderr);
+        }
+        obj.set("files", files);
+        JSONObject fileIds = new JSONObject();
+        if (nextPassInId != null) {
+            fileIds.set("nextpass.in", nextPassInId);
+        }
+        if (feedbackOutId != null) {
+            fileIds.set("feedback_out.tar", feedbackOutId);
+        }
+        obj.set("fileIds", fileIds);
+        return new JSONArray().put(obj);
+    }
+
+    /**
+     * 场景 1：标准 2 轮 Run-Twice（AC 与 WA）
+     */
+    @Test
+    public void test1_standardRunTwiceAcAndWa() throws SystemError {
+        // 1A: AC
+        RecordingSandboxClient acClient = new RecordingSandboxClient();
+        acClient.enqueueUser(userResult("Accepted", 0, 120, 4096, "u_out_1"));
+        acClient.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "next_1", "fb_1", null, null));
+        acClient.enqueueUser(userResult("Accepted", 0, 250, 8192, "u_out_2"));
+        acClient.enqueueValidator(validatorResult("Nonzero Exit Status", 42, null, "fb_2", "all good", null));
+
+        MultiPassJudge judge = new MultiPassJudge(acClient);
+        JSONObject acRes = judge.judge(createJudgeDTO(), createJudgeGlobalDTO(2));
+
+        assertEquals(Constants.Judge.STATUS_ACCEPTED.getStatus(), acRes.getInt("status"));
+        assertEquals(250L, acRes.getLong("time"));
+        assertEquals(8192L, acRes.getLong("memory"));
+        assertEquals(2, acClient.userCalls);
+        assertEquals(2, acClient.validatorCalls);
+        assertNull(acClient.userNextPassInArgs.get(0));
+        assertEquals("next_1", acClient.userNextPassInArgs.get(1));
+
+        // 1B: WA on Pass 2 with judgemessage.txt
+        RecordingSandboxClient waClient = new RecordingSandboxClient();
+        waClient.enqueueUser(userResult("Accepted", 0, 100, 4096, "wa_u_1"));
+        waClient.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "wa_next_1", "wa_fb_1", null, null));
+        waClient.enqueueUser(userResult("Accepted", 0, 180, 6144, "wa_u_2"));
+        waClient.enqueueValidator(validatorResult("Nonzero Exit Status", 43, null, "wa_fb_2", "Decoded array mismatch at index 3", null));
+
+        MultiPassJudge waJudge = new MultiPassJudge(waClient);
+        JSONObject waRes = waJudge.judge(createJudgeDTO(), createJudgeGlobalDTO(2));
+
+        assertEquals(Constants.Judge.STATUS_WRONG_ANSWER.getStatus(), waRes.getInt("status"));
+        assertTrue(waRes.getStr("errMsg").contains("[Pass 2]"));
+        assertTrue(waRes.getStr("errMsg").contains("Decoded array mismatch at index 3"));
+    }
+
+    /**
+     * 场景 2：动态 3 轮 Multi-Pass，持续透传 feedback_out.tar -> feedback_in.tar，第 3 轮判 AC
+     */
+    @Test
+    public void test2_dynamicThreePassFeedbackPropagation() throws SystemError {
+        RecordingSandboxClient client = new RecordingSandboxClient();
+        client.enqueueUser(userResult("Accepted", 0, 100, 3000, "u1"));
+        client.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "next1", "fb1", null, null));
+        client.enqueueUser(userResult("Accepted", 0, 200, 5000, "u2"));
+        client.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "next2", "fb2", null, null));
+        client.enqueueUser(userResult("Accepted", 0, 150, 4000, "u3"));
+        client.enqueueValidator(validatorResult("Nonzero Exit Status", 42, null, "fb3", "3-pass AC", null));
+
+        MultiPassJudge judge = new MultiPassJudge(client);
+        JSONObject res = judge.judge(createJudgeDTO(), createJudgeGlobalDTO(5));
+
+        assertEquals(Constants.Judge.STATUS_ACCEPTED.getStatus(), res.getInt("status"));
+        assertEquals(3, client.userCalls);
+        assertEquals(3, client.validatorCalls);
+        assertNull(client.validatorFeedbackInArgs.get(0));
+        assertEquals("fb1", client.validatorFeedbackInArgs.get(1));
+        assertEquals("fb2", client.validatorFeedbackInArgs.get(2));
+        assertEquals(200L, res.getLong("time"));
+        assertEquals(5000L, res.getLong("memory"));
+    }
+
+    /**
+     * 场景 3：nextpass.in 清理回归与 MP_WRAPPER_SCRIPT 断言
+     */
+    @Test
+    public void test3_nextPassInCleanupRegressionAndWrapperScript() throws SystemError {
+        int rmIdx = SandboxRun.MP_WRAPPER_SCRIPT.indexOf("rm -f /w/feedback/nextpass.in");
+        int execIdx = SandboxRun.MP_WRAPPER_SCRIPT.indexOf("\"$1\" \"$2\" \"$3\" /w/feedback < \"$4\"");
+        assertTrue(rmIdx > 0, "MP_WRAPPER_SCRIPT must contain rm -f /w/feedback/nextpass.in");
+        assertTrue(execIdx > rmIdx, "rm -f /w/feedback/nextpass.in must execute before validator invocation");
+
+        RecordingSandboxClient client = new RecordingSandboxClient();
+        client.enqueueUser(userResult("Accepted", 0, 50, 2048, "u1"));
+        client.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "next1", "fb1", null, null));
+        client.enqueueUser(userResult("Accepted", 0, 60, 2048, "u2"));
+        client.enqueueValidator(validatorResult("Nonzero Exit Status", 42, null, "fb2", null, null));
+
+        MultiPassJudge judge = new MultiPassJudge(client);
+        JSONObject res = judge.judge(createJudgeDTO(), createJudgeGlobalDTO(4));
+
+        assertEquals(Constants.Judge.STATUS_ACCEPTED.getStatus(), res.getInt("status"));
+        assertEquals(2, client.validatorCalls);
+    }
+
+    /**
+     * 场景 4：超出 max_passes 上限判 STATUS_SYSTEM_ERROR
+     */
+    @Test
+    public void test4_exceedMaxPassesReturnsSystemError() throws SystemError {
+        RecordingSandboxClient client = new RecordingSandboxClient();
+        client.enqueueUser(userResult("Accepted", 0, 80, 4096, "u1"));
+        client.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "next1", "fb1", null, null));
+        client.enqueueUser(userResult("Accepted", 0, 90, 4096, "u2"));
+        client.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "next2_overflow", "fb2", null, null));
+
+        MultiPassJudge judge = new MultiPassJudge(client);
+        JSONObject res = judge.judge(createJudgeDTO(), createJudgeGlobalDTO(2));
+
+        assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), res.getInt("status"));
+        assertTrue(res.getStr("errMsg").contains("maxPasses"));
+        assertEquals(2, client.userCalls);
+        assertEquals(2, client.validatorCalls);
+    }
+
+    /**
+     * 场景 5：单轮异常短路与最大资源聚合（TLE / RE / MLE）
+     */
+    @Test
+    public void test5_userFailureShortCircuitAndMaxResourceAggregation() throws SystemError {
+        // 5A: Pass 2 TLE
+        RecordingSandboxClient tleClient = new RecordingSandboxClient();
+        tleClient.enqueueUser(userResult("Accepted", 0, 300, 20480, "u1"));
+        tleClient.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "next1", "fb1", null, null));
+        tleClient.enqueueUser(userResult("Time Limit Exceeded", 0, 1200, 10240, "u2"));
+
+        JSONObject tleRes = new MultiPassJudge(tleClient).judge(createJudgeDTO(), createJudgeGlobalDTO(2));
+        assertEquals(Constants.Judge.STATUS_TIME_LIMIT_EXCEEDED.getStatus(), tleRes.getInt("status"));
+        assertEquals(1, tleClient.validatorCalls);
+        assertEquals(1200L, tleRes.getLong("time"));
+        assertEquals(20480L, tleRes.getLong("memory"));
+
+        // 5B: Pass 2 RE
+        RecordingSandboxClient reClient = new RecordingSandboxClient();
+        reClient.enqueueUser(userResult("Accepted", 0, 300, 20480, "u1"));
+        reClient.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "next1", "fb1", null, null));
+        reClient.enqueueUser(userResult("Signalled", 11, 1200, 10240, "u2"));
+
+        JSONObject reRes = new MultiPassJudge(reClient).judge(createJudgeDTO(), createJudgeGlobalDTO(2));
+        assertEquals(Constants.Judge.STATUS_RUNTIME_ERROR.getStatus(), reRes.getInt("status"));
+        assertEquals(1, reClient.validatorCalls);
+        assertEquals(1200L, reRes.getLong("time"));
+        assertEquals(20480L, reRes.getLong("memory"));
+        assertTrue(reRes.getStr("errMsg").contains("[Pass 2]"));
+        assertTrue(reRes.getStr("errMsg").contains("Segmentation fault"));
+
+        // 5C: Pass 2 MLE
+        RecordingSandboxClient mleClient = new RecordingSandboxClient();
+        mleClient.enqueueUser(userResult("Accepted", 0, 300, 20480, "u1"));
+        mleClient.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "next1", "fb1", null, null));
+        mleClient.enqueueUser(userResult("Memory Limit Exceeded", 0, 1200, 10240, "u2"));
+
+        JSONObject mleRes = new MultiPassJudge(mleClient).judge(createJudgeDTO(), createJudgeGlobalDTO(2));
+        assertEquals(Constants.Judge.STATUS_MEMORY_LIMIT_EXCEEDED.getStatus(), mleRes.getInt("status"));
+        assertEquals(1, mleClient.validatorCalls);
+        assertEquals(1200L, mleRes.getLong("time"));
+        assertEquals(20480L, mleRes.getLong("memory"));
+    }
+
+    /**
+     * 场景 6：Validator 异常退出全部判 STATUS_SYSTEM_ERROR
+     */
+    @Test
+    public void test6_validatorAbnormalExitReturnsSystemError() throws SystemError {
+        Object[][] abnormalCases = new Object[][]{
+                {"Accepted", 0},
+                {"Nonzero Exit Status", 1},
+                {"Signalled", 11},
+                {"Time Limit Exceeded", 0}
+        };
+
+        for (Object[] c : abnormalCases) {
+            String origStatus = (String) c[0];
+            int exitCode = (Integer) c[1];
+
+            RecordingSandboxClient client = new RecordingSandboxClient();
+            client.enqueueUser(userResult("Accepted", 0, 100, 4096, "u1"));
+            client.enqueueValidator(validatorResult(origStatus, exitCode, null, "fb1", null, "validator crash"));
+
+            JSONObject res = new MultiPassJudge(client).judge(createJudgeDTO(), createJudgeGlobalDTO(2));
+            assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), res.getInt("status"),
+                    "Expected SE for validator status=" + origStatus + ", exitCode=" + exitCode);
+        }
+    }
+
+    /**
+     * 场景 7：缓存零泄漏与按轮即时回收断言（覆盖 AC、WA、TLE、SE 与中途抛出 SystemError 异常路径）
+     */
+    @Test
+    public void test7_cacheZeroLeakAndImmediatePerPassReclamation() throws SystemError {
+        // 7A: 3-pass AC — 验证按轮即时回收 + 全局精确删除一次
+        List<String> events = new ArrayList<>();
+        Map<String, AtomicInteger> deleteCounts = new LinkedHashMap<>();
+
+        MultiPassSandboxClient trackingClient = new MultiPassSandboxClient() {
+            int pass = 0;
+
+            @Override
+            public JSONArray runUserPass(List<String> args, List<String> envs, String testCaseInputPath,
+                                         String nextPassInFileId, Long testTime, Long maxMemory, Long maxOutputSize,
+                                         Integer maxStack, String exeName, String userFileId, String userFileContent) {
+                pass++;
+                events.add("USER_PASS_" + pass);
+                if (pass == 2) {
+                    // 进入 Pass 2 时，Pass 1 的 user_out_1 必须已被即时回收
+                    assertTrue(deleteCounts.containsKey("u_1"), "u_1 must be reclaimed before Pass 2 starts");
+                    assertFalse(deleteCounts.containsKey("next_1"), "next_1 must still be alive for Pass 2");
+                    assertFalse(deleteCounts.containsKey("fb_1"), "fb_1 must still be alive for Pass 2");
+                } else if (pass == 3) {
+                    // 进入 Pass 3 时，Pass 2 的 u_2 以及被替换的旧 next_1 / fb_1 必须均已即时回收
+                    assertTrue(deleteCounts.containsKey("u_2"), "u_2 must be reclaimed before Pass 3 starts");
+                    assertTrue(deleteCounts.containsKey("next_1"), "old next_1 must be reclaimed before Pass 3 starts");
+                    assertTrue(deleteCounts.containsKey("fb_1"), "old fb_1 must be reclaimed before Pass 3 starts");
+                }
+                return userResult("Accepted", 0, 100, 4096, "u_" + pass);
+            }
+
+            @Override
+            public JSONArray runValidatorPass(List<String> validatorEnvs, String validatorExeSrc, String validatorExeName,
+                                              String testCaseInputPath, String nextPassInFileId, String testCaseOutputPath,
+                                              String userOutFileId, String feedbackTarFileId) {
+                events.add("VAL_PASS_" + pass);
+                if (pass < 3) {
+                    return validatorResult("Nonzero Exit Status", 42, "next_" + pass, "fb_" + pass, null, null);
+                }
+                return validatorResult("Nonzero Exit Status", 42, null, "fb_3", null, null);
+            }
+
+            @Override
+            public void delFileSafe(String fileId) {
+                events.add("DEL_" + fileId);
+                deleteCounts.computeIfAbsent(fileId, k -> new AtomicInteger()).incrementAndGet();
+            }
+        };
+
+        JSONObject acRes = new MultiPassJudge(trackingClient).judge(createJudgeDTO(), createJudgeGlobalDTO(4));
+        assertEquals(Constants.Judge.STATUS_ACCEPTED.getStatus(), acRes.getInt("status"));
+        assertAllDeletedExactlyOnce(deleteCounts, "u_1", "u_2", "u_3", "next_1", "next_2", "fb_1", "fb_2", "fb_3");
+
+        // 7B: WA path
+        RecordingSandboxClient waClient = new RecordingSandboxClient();
+        waClient.enqueueUser(userResult("Accepted", 0, 50, 2048, "wa_u1"));
+        waClient.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "wa_n1", "wa_f1", null, null));
+        waClient.enqueueUser(userResult("Accepted", 0, 60, 2048, "wa_u2"));
+        waClient.enqueueValidator(validatorResult("Nonzero Exit Status", 43, "wa_n2_unused", "wa_f2", "WA", null));
+        assertEquals(Constants.Judge.STATUS_WRONG_ANSWER.getStatus(),
+                new MultiPassJudge(waClient).judge(createJudgeDTO(), createJudgeGlobalDTO(2)).getInt("status"));
+        assertAllDeletedExactlyOnce(waClient.deleteCounts, "wa_u1", "wa_n1", "wa_f1", "wa_u2", "wa_n2_unused", "wa_f2");
+
+        // 7C: TLE path
+        RecordingSandboxClient tleClient = new RecordingSandboxClient();
+        tleClient.enqueueUser(userResult("Accepted", 0, 50, 2048, "tle_u1"));
+        tleClient.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "tle_n1", "tle_f1", null, null));
+        tleClient.enqueueUser(userResult("Time Limit Exceeded", 0, 1200, 2048, "tle_u2"));
+        assertEquals(Constants.Judge.STATUS_TIME_LIMIT_EXCEEDED.getStatus(),
+                new MultiPassJudge(tleClient).judge(createJudgeDTO(), createJudgeGlobalDTO(2)).getInt("status"));
+        assertAllDeletedExactlyOnce(tleClient.deleteCounts, "tle_u1", "tle_n1", "tle_f1", "tle_u2");
+
+        // 7D: SE path (exceed maxPasses)
+        RecordingSandboxClient seClient = new RecordingSandboxClient();
+        seClient.enqueueUser(userResult("Accepted", 0, 50, 2048, "se_u1"));
+        seClient.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "se_n1", "se_f1", null, null));
+        seClient.enqueueUser(userResult("Accepted", 0, 60, 2048, "se_u2"));
+        seClient.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "se_n2", "se_f2", null, null));
+        assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(),
+                new MultiPassJudge(seClient).judge(createJudgeDTO(), createJudgeGlobalDTO(2)).getInt("status"));
+        assertAllDeletedExactlyOnce(seClient.deleteCounts, "se_u1", "se_n1", "se_f1", "se_u2", "se_n2", "se_f2");
+
+        // 7E: Exception path (SystemError thrown mid-pass on Pass 2 validator)
+        RecordingSandboxClient exClient = new RecordingSandboxClient();
+        exClient.enqueueUser(userResult("Accepted", 0, 50, 2048, "ex_u1"));
+        exClient.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "ex_n1", "ex_f1", null, null));
+        exClient.enqueueUser(userResult("Accepted", 0, 60, 2048, "ex_u2"));
+        exClient.throwOnValidatorCall = 2;
+
+        assertThrows(SystemError.class, () ->
+                new MultiPassJudge(exClient).judge(createJudgeDTO(), createJudgeGlobalDTO(2)));
+        assertAllDeletedExactlyOnce(exClient.deleteCounts, "ex_u1", "ex_n1", "ex_f1", "ex_u2");
+    }
+
+    private void assertAllDeletedExactlyOnce(Map<String, AtomicInteger> deleteCounts, String... expectedIds) {
+        assertEquals(expectedIds.length, deleteCounts.size(),
+                "Deleted fileId set mismatch: " + deleteCounts.keySet());
+        for (String id : expectedIds) {
+            assertTrue(deleteCounts.containsKey(id), "Missing deletion for fileId: " + id);
+            assertEquals(1, deleteCounts.get(id).get(), "Expected exactly 1 deletion for fileId: " + id);
+        }
+    }
+
+    private static class RecordingSandboxClient implements MultiPassSandboxClient {
+        final Queue<JSONArray> userQueue = new ArrayDeque<>();
+        final Queue<JSONArray> validatorQueue = new ArrayDeque<>();
+        final List<String> userNextPassInArgs = new ArrayList<>();
+        final List<String> validatorFeedbackInArgs = new ArrayList<>();
+        final Map<String, AtomicInteger> deleteCounts = new LinkedHashMap<>();
+        int userCalls = 0;
+        int validatorCalls = 0;
+        int throwOnValidatorCall = -1;
+
+        void enqueueUser(JSONArray res) {
+            userQueue.add(res);
+        }
+
+        void enqueueValidator(JSONArray res) {
+            validatorQueue.add(res);
+        }
+
+        @Override
+        public JSONArray runUserPass(List<String> args, List<String> envs, String testCaseInputPath,
+                                     String nextPassInFileId, Long testTime, Long maxMemory, Long maxOutputSize,
+                                     Integer maxStack, String exeName, String userFileId, String userFileContent) {
+            userCalls++;
+            userNextPassInArgs.add(nextPassInFileId);
+            return userQueue.poll();
+        }
+
+        @Override
+        public JSONArray runValidatorPass(List<String> validatorEnvs, String validatorExeSrc, String validatorExeName,
+                                          String testCaseInputPath, String nextPassInFileId, String testCaseOutputPath,
+                                          String userOutFileId, String feedbackTarFileId) throws SystemError {
+            validatorCalls++;
+            validatorFeedbackInArgs.add(feedbackTarFileId);
+            if (validatorCalls == throwOnValidatorCall) {
+                throw new SystemError("Simulated sandbox failure", null, "connection reset");
+            }
+            return validatorQueue.poll();
+        }
+
+        @Override
+        public void delFileSafe(String fileId) {
+            deleteCounts.computeIfAbsent(fileId, k -> new AtomicInteger()).incrementAndGet();
+        }
+    }
+}

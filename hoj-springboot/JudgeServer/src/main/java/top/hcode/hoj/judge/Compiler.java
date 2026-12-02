@@ -133,6 +133,42 @@ public class Compiler {
         return true;
     }
 
+    public static Boolean compileMultiPass(String code, Long pid, String language, HashMap<String, String> extraFiles) throws SystemError {
+
+        LanguageConfigLoader languageConfigLoader = SpringUtil.getBean(LanguageConfigLoader.class);
+        LanguageConfig languageConfig = languageConfigLoader.getLanguageConfigByName("MULTIPASS-" + language);
+
+        if (languageConfig == null) {
+            throw new RuntimeException("Unsupported multi-pass validator language:" + language);
+        }
+
+        boolean copyOutExe = true;
+        if (pid == null) {
+            copyOutExe = false;
+        }
+
+        JSONArray res = SandboxRun.compile(languageConfig.getMaxCpuTime(),
+                languageConfig.getMaxRealTime(),
+                languageConfig.getMaxMemory(),
+                256 * 1024 * 1024L,
+                languageConfig.getSrcName(),
+                languageConfig.getExeName(),
+                parseCompileCommand(languageConfig.getCompileCommand()),
+                languageConfig.getCompileEnvs(),
+                code,
+                extraFiles,
+                false,
+                copyOutExe,
+                Constants.JudgeDir.MULTI_PASS_WORKPLACE_DIR.getContent() + File.separator + pid
+        );
+        JSONObject compileResult = (JSONObject) res.get(0);
+        if (compileResult.getInt("status").intValue() != Constants.Judge.STATUS_ACCEPTED.getStatus()) {
+            throw new SystemError("Multi-Pass Validator Code Compile Error.", ((JSONObject) compileResult.get("files")).getStr("stdout"),
+                    ((JSONObject) compileResult.get("files")).getStr("stderr"));
+        }
+        return true;
+    }
+
     private static List<String> parseCompileCommand(String command) {
         return JudgeUtils.translateCommandline(command);
     }

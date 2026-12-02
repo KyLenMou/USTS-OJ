@@ -175,7 +175,12 @@ public class TestCaseManager {
         Long gid = problem.getGid();
 
         if (gid != null) {
-            if (!isRoot && !problem.getAuthor().equals(userRolesVo.getUsername())
+            if (Constants.JudgeMode.MULTI_PASS.getMode().equals(problem.getJudgeMode())) {
+                if (!isRoot && !problem.getAuthor().equals(userRolesVo.getUsername())
+                        && !groupValidator.isGroupAdmin(userRolesVo.getUid(), gid)) {
+                    throw new StatusForbiddenException("对不起，您无权限下载该 Multi-Pass 题目的测试数据！");
+                }
+            } else if (!isRoot && !problem.getAuthor().equals(userRolesVo.getUsername())
                     && !groupValidator.isGroupMember(userRolesVo.getUid(), gid)) {
                 throw new StatusForbiddenException("对不起，您无权限操作！");
             }

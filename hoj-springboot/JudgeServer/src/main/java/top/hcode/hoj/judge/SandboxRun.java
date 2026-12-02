@@ -80,6 +80,24 @@ public class SandboxRun {
 
     private static final int STDIO_SIZE_MB = 32;
 
+    public static final String MP_WRAPPER_SCRIPT =
+            "#!/bin/sh\n" +
+            "mkdir -p /w/feedback\n" +
+            "if [ -f /w/feedback_in.tar ]; then\n" +
+            "    tar -xf /w/feedback_in.tar -C /w/feedback\n" +
+            "fi\n" +
+            "rm -f /w/feedback/nextpass.in\n" +
+            "\"$1\" \"$2\" \"$3\" /w/feedback < \"$4\"\n" +
+            "rc=$?\n" +
+            "if [ -f /w/feedback/nextpass.in ]; then\n" +
+            "    mv /w/feedback/nextpass.in /w/nextpass.in\n" +
+            "fi\n" +
+            "if [ -f /w/feedback/judgemessage.txt ]; then\n" +
+            "    cp /w/feedback/judgemessage.txt /w/judgemessage.txt\n" +
+            "fi\n" +
+            "tar -cf /w/feedback_out.tar -C /w/feedback .\n" +
+            "exit $rc\n";
+
     private SandboxRun() {
 
     }
@@ -173,6 +191,22 @@ public class SandboxRun {
             }
         }
 
+    }
+
+    public static void delFileSafe(String fileId) {
+        if (StringUtils.isEmpty(fileId)) {
+            return;
+        }
+        try {
+            restTemplate.delete(SANDBOX_BASE_URL + "/file/{0}", fileId);
+        } catch (RestClientResponseException ex) {
+            if (ex.getRawStatusCode() != 404 && ex.getRawStatusCode() != 200) {
+                log.warn("安全沙箱删除缓存文件[{}]异常，HTTP状态码: {}, 响应: {}",
+                        fileId, ex.getRawStatusCode(), ex.getResponseBodyAsString());
+            }
+        } catch (Exception ex) {
+            log.warn("安全沙箱删除缓存文件[{}]发生异常: {}", fileId, ex.getMessage());
+        }
     }
 
     /**
@@ -671,6 +705,158 @@ public class SandboxRun {
         userRes.set("status", RESULT_MAP_STATUS.get(userRes.getStr("status")));
         interactiveRes.set("originalStatus", interactiveRes.getStr("status"));
         interactiveRes.set("status", RESULT_MAP_STATUS.get(interactiveRes.getStr("status")));
+        return result;
+    }
+
+    /**
+     * Multi-Pass 单轮选手程序运行
+     */
+    public static JSONArray multiPassUserRun(List<String> args,
+                                             List<String> envs,
+                                             String testCaseInputPath,
+                                             String nextPassInFileId,
+                                             Long testTime,
+                                             Long maxMemory,
+                                             Long maxOutputSize,
+                                             Integer maxStack,
+                                             String exeName,
+                                             String userFileId,
+                                             String userFileContent) throws SystemError {
+        long effectiveMaxOutputSize = Math.max(maxOutputSize != null ? maxOutputSize : 0L, 64 * 1024 * 1024L);
+
+        JSONObject cmd = new JSONObject();
+        cmd.set("args", args);
+        cmd.set("env", envs);
+
+        JSONArray files = new JSONArray();
+        JSONObject stdinFile = new JSONObject();
+        if (StringUtils.isEmpty(nextPassInFileId)) {
+            stdinFile.set("src", testCaseInputPath);
+        } else {
+            stdinFile.set("fileId", nextPassInFileId);
+        }
+        JSONObject stdout = new JSONObject();
+        stdout.set("name", "stdout");
+        stdout.set("max", effectiveMaxOutputSize);
+
+        JSONObject stderr = new JSONObject();
+        stderr.set("name", "stderr");
+        stderr.set("max", 16 * 1024 * 1024);
+
+        files.put(stdinFile);
+        files.put(stdout);
+        files.put(stderr);
+        cmd.set("files", files);
+
+        cmd.set("cpuLimit", testTime * 1_000_000L);
+        cmd.set("clockLimit", testTime * 1_000_000L * 3);
+        cmd.set("memoryLimit", (maxMemory + 100) * 1024 * 1024L);
+        cmd.set("stackLimit", maxStack * 1024 * 1024L);
+        cmd.set("procLimit", maxProcessNumber);
+
+        JSONObject exeFile = new JSONObject();
+        if (!StringUtils.isEmpty(userFileId)) {
+            exeFile.set("fileId", userFileId);
+        } else {
+            exeFile.set("content", userFileContent);
+        }
+        JSONObject copyIn = new JSONObject();
+        copyIn.set(exeName, exeFile);
+        cmd.set("copyIn", copyIn);
+
+        cmd.set("copyOut", new JSONArray().put("stderr"));
+        cmd.set("copyOutCached", new JSONArray().put("stdout"));
+        cmd.set("copyOutMax", effectiveMaxOutputSize);
+
+        JSONObject param = new JSONObject();
+        param.set("cmd", new JSONArray().put(cmd));
+
+        JSONArray result = instance.run("/run", param);
+        JSONObject userRes = (JSONObject) result.get(0);
+        userRes.set("originalStatus", userRes.getStr("status"));
+        userRes.set("status", RESULT_MAP_STATUS.get(userRes.getStr("status")));
+        return result;
+    }
+
+    /**
+     * Multi-Pass 单轮 ICPC / DOMjudge Output Validator 运行
+     */
+    public static JSONArray multiPassValidatorRun(List<String> validatorEnvs,
+                                                  String validatorExeSrc,
+                                                  String validatorExeName,
+                                                  String testCaseInputPath,
+                                                  String nextPassInFileId,
+                                                  String testCaseOutputPath,
+                                                  String userOutFileId,
+                                                  String feedbackTarFileId) throws SystemError {
+        JSONObject cmd = new JSONObject();
+        cmd.set("args", Arrays.asList(
+                "/bin/sh",
+                "/w/mp_wrapper.sh",
+                "/w/" + validatorExeName,
+                "/w/pass.in",
+                "/w/case.ans",
+                "/w/user.out"
+        ));
+        cmd.set("env", validatorEnvs);
+
+        JSONArray files = new JSONArray();
+        JSONObject stdinEmpty = new JSONObject();
+        stdinEmpty.set("content", "");
+        JSONObject stdout = new JSONObject();
+        stdout.set("name", "stdout");
+        stdout.set("max", 65536);
+        JSONObject stderr = new JSONObject();
+        stderr.set("name", "stderr");
+        stderr.set("max", 65536);
+        files.put(stdinEmpty);
+        files.put(stdout);
+        files.put(stderr);
+        cmd.set("files", files);
+
+        cmd.set("cpuLimit", TIME_LIMIT_MS * 1_000_000L);
+        cmd.set("clockLimit", TIME_LIMIT_MS * 1_000_000L * 3);
+        cmd.set("memoryLimit", MEMORY_LIMIT_MB * 1024 * 1024L);
+        cmd.set("stackLimit", STACK_LIMIT_MB * 1024 * 1024L);
+        cmd.set("procLimit", maxProcessNumber);
+
+        JSONObject copyIn = new JSONObject();
+        copyIn.set("mp_wrapper.sh", new JSONObject().set("content", MP_WRAPPER_SCRIPT));
+        copyIn.set(validatorExeName, new JSONObject().set("src", validatorExeSrc));
+
+        JSONObject passIn = new JSONObject();
+        if (StringUtils.isEmpty(nextPassInFileId)) {
+            passIn.set("src", testCaseInputPath);
+        } else {
+            passIn.set("fileId", nextPassInFileId);
+        }
+        copyIn.set("pass.in", passIn);
+        copyIn.set("case.ans", new JSONObject().set("src", testCaseOutputPath));
+
+        JSONObject userOut = new JSONObject();
+        if (!StringUtils.isEmpty(userOutFileId)) {
+            userOut.set("fileId", userOutFileId);
+        } else {
+            userOut.set("content", "");
+        }
+        copyIn.set("user.out", userOut);
+
+        if (!StringUtils.isEmpty(feedbackTarFileId)) {
+            copyIn.set("feedback_in.tar", new JSONObject().set("fileId", feedbackTarFileId));
+        }
+        cmd.set("copyIn", copyIn);
+
+        cmd.set("copyOut", new JSONArray().put("stdout").put("stderr").put("judgemessage.txt?"));
+        cmd.set("copyOutCached", new JSONArray().put("nextpass.in?").put("feedback_out.tar?"));
+        cmd.set("copyOutMax", 64 * 1024 * 1024L);
+
+        JSONObject param = new JSONObject();
+        param.set("cmd", new JSONArray().put(cmd));
+
+        JSONArray result = instance.run("/run", param);
+        JSONObject valRes = (JSONObject) result.get(0);
+        valRes.set("originalStatus", valRes.getStr("status"));
+        valRes.set("status", RESULT_MAP_STATUS.get(valRes.getStr("status")));
         return result;
     }
 

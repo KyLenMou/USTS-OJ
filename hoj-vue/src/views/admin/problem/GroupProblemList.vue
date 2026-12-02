@@ -96,6 +96,7 @@
             <span v-if="row.judgeMode == 'default'">{{ $t('m.General_Judge') }}</span>
             <span v-else-if="row.judgeMode == 'spj'">{{ $t('m.Special_Judge') }}</span>
             <span v-else-if="row.judgeMode == 'interactive'">{{ $t('m.Interactive_Judge') }}</span>
+            <span v-else-if="row.judgeMode == 'multi-pass'">{{ $t('m.Multi_Pass_Judge') }}</span>
         </template>
         </vxe-table-column>
         <vxe-table-column

@@ -82,7 +82,18 @@ public class ProblemValidator {
 
         Constants.JudgeMode judgeMode = Constants.JudgeMode.getJudgeMode(problem.getJudgeMode());
         if (judgeMode == null) {
-            throw new StatusFailException("题目的判题模式必须为普通判题(default), 特殊判题(spj), 交互判题(interactive)！");
+            throw new StatusFailException("题目的判题模式必须为普通判题(default), 特殊判题(spj), 交互判题(interactive), 多轮通信判题(multi-pass)！");
+        }
+        if (judgeMode == Constants.JudgeMode.MULTI_PASS) {
+            if (problem.getMaxPasses() == null) {
+                problem.setMaxPasses(2);
+            }
+            if (problem.getMaxPasses() < 2 || problem.getMaxPasses() > 16) {
+                throw new StatusFailException("Multi-Pass 通信题的最大运行轮数必须在 2 到 16 之间！");
+            }
+            if (Boolean.TRUE.equals(problem.getIsFileIO())) {
+                throw new StatusFailException("Multi-Pass 通信题不支持与文件 IO(File IO) 同时启用！");
+            }
         }
 
         Constants.JudgeCaseMode judgeCaseMode = Constants.JudgeCaseMode.getJudgeCaseMode(problem.getJudgeCaseMode());

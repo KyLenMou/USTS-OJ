@@ -276,6 +276,34 @@ public class JudgeStrategy {
                 }
 
                 break;
+            case MULTI_PASS:
+                languageConfig = languageConfigLoader.getLanguageConfigByName("MULTIPASS-" + problem.getSpjLanguage());
+                programFilePath = Constants.JudgeDir.MULTI_PASS_WORKPLACE_DIR.getContent() + File.separator +
+                        problem.getId() + File.separator + languageConfig.getExeName();
+
+                programVersionPath = Constants.JudgeDir.MULTI_PASS_WORKPLACE_DIR.getContent() + File.separator +
+                        problem.getId() + File.separator + "version";
+
+                if (!FileUtil.exist(programFilePath) || !FileUtil.exist(programVersionPath)) {
+                    boolean isCompileMultiPass = Compiler.compileMultiPass(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
+                            JudgeUtils.getProblemExtraFileMap(problem, "judge"));
+                    FileWriter fileWriter = new FileWriter(programVersionPath);
+                    fileWriter.write(currentVersion);
+                    return isCompileMultiPass;
+                }
+
+                FileReader multiPassVersionFileReader = new FileReader(programVersionPath);
+                String recordMultiPassVersion = multiPassVersionFileReader.readString();
+
+                if (!currentVersion.equals(recordMultiPassVersion)) {
+                    boolean isCompileMultiPass = Compiler.compileMultiPass(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
+                            JudgeUtils.getProblemExtraFileMap(problem, "judge"));
+                    FileWriter fileWriter = new FileWriter(programVersionPath);
+                    fileWriter.write(currentVersion);
+                    return isCompileMultiPass;
+                }
+
+                break;
             default:
                 throw new RuntimeException("The problem mode is error:" + judgeMode);
         }

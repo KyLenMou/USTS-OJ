@@ -229,6 +229,16 @@ public class AdminProblemManager {
         return dispatcher.dispatch(Constants.TaskType.COMPILE_INTERACTIVE, compileDTO);
     }
 
+    public CommonResult compileMultiPass(CompileDTO compileDTO) {
+        if (StringUtils.isEmpty(compileDTO.getCode()) ||
+                StringUtils.isEmpty(compileDTO.getLanguage())) {
+            return CommonResult.errorResponse("参数不能为空！");
+        }
+
+        compileDTO.setToken(judgeToken);
+        return dispatcher.dispatch(Constants.TaskType.COMPILE_MULTI_PASS, compileDTO);
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void importRemoteOJProblem(String name, String problemId) throws StatusFailException {
         QueryWrapper<Problem> queryWrapper = new QueryWrapper<>();
