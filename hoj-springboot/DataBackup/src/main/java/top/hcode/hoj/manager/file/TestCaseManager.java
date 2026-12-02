@@ -171,21 +171,25 @@ public class TestCaseManager {
         boolean isProblemAdmin = SecurityUtils.getSubject().hasRole("problem_admin");
 
         Problem problem = problemEntityService.getById(pid);
+        if (problem == null) {
+            throw new StatusFailException("该题目不存在！");
+        }
 
         Long gid = problem.getGid();
+        boolean isAuthor = Objects.equals(problem.getAuthor(), userRolesVo.getUsername());
 
         if (gid != null) {
             if (Constants.JudgeMode.MULTI_PASS.getMode().equals(problem.getJudgeMode())) {
-                if (!isRoot && !problem.getAuthor().equals(userRolesVo.getUsername())
+                if (!isRoot && !isAuthor
                         && !groupValidator.isGroupAdmin(userRolesVo.getUid(), gid)) {
                     throw new StatusForbiddenException("对不起，您无权限下载该 Multi-Pass 题目的测试数据！");
                 }
-            } else if (!isRoot && !problem.getAuthor().equals(userRolesVo.getUsername())
+            } else if (!isRoot && !isAuthor
                     && !groupValidator.isGroupMember(userRolesVo.getUid(), gid)) {
                 throw new StatusForbiddenException("对不起，您无权限操作！");
             }
         } else {
-            if (!isRoot && !isProblemAdmin && !problem.getAuthor().equals(userRolesVo.getUsername())) {
+            if (!isRoot && !isProblemAdmin && !isAuthor) {
                 throw new StatusForbiddenException("对不起，您无权限操作！");
             }
         }

@@ -112,16 +112,7 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
     public boolean adminUpdateProblem(ProblemDTO problemDto) {
 
         Problem problem = problemDto.getProblem();
-        if (Constants.JudgeMode.DEFAULT.getMode().equals(problemDto.getJudgeMode())) {
-            problem.setSpjLanguage(null).setSpjCode(null);
-        } else if (Constants.JudgeMode.MULTI_PASS.getMode().equals(problemDto.getJudgeMode())) {
-            if (problem.getMaxPasses() == null) {
-                problem.setMaxPasses(2);
-            }
-            if (Boolean.TRUE.equals(problem.getIsFileIO())) {
-                throw new RuntimeException("Multi-Pass 通信题不支持与 File IO 同时启用！");
-            }
-        }
+        normalizeAndValidateJudgeMode(problem, problemDto.getJudgeMode());
 
         String ojName = "ME";
         if (problem.getIsRemote()) {
@@ -288,7 +279,7 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
 
         boolean checkProblemCase = true;
 
-        if (!problem.getIsRemote() && problemDto.getSamples().size() > 0) { // 如果是自家的题目才有测试数据
+        if (!problem.getIsRemote() && !CollectionUtils.isEmpty(problemDto.getSamples())) { // 如果是自家的题目才有测试数据
             // 新增加的case列表
             List<ProblemCase> newProblemCaseList = new LinkedList<>();
             // 需要修改的case列表
@@ -382,6 +373,9 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
                                     problemDto.getSamples());
                 }
             }
+        } else if (!problem.getIsRemote() && Boolean.TRUE.equals(problemDto.getChangeModeCode())) {
+            // 未携带测试点明细但变更了判题模式/校验代码/附加文件，仍刷新版本号以便评测机重编
+            problem.setCaseVersion(String.valueOf(System.currentTimeMillis()));
         }
 
         // 更新problem表
@@ -402,17 +396,7 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
 
         Problem problem = problemDto.getProblem();
 
-        if (Constants.JudgeMode.DEFAULT.getMode().equals(problemDto.getJudgeMode())) {
-            problem.setSpjLanguage(null)
-                    .setSpjCode(null);
-        } else if (Constants.JudgeMode.MULTI_PASS.getMode().equals(problemDto.getJudgeMode())) {
-            if (problem.getMaxPasses() == null) {
-                problem.setMaxPasses(2);
-            }
-            if (Boolean.TRUE.equals(problem.getIsFileIO())) {
-                throw new RuntimeException("Multi-Pass 通信题不支持与 File IO 同时启用！");
-            }
-        }
+        normalizeAndValidateJudgeMode(problem, problemDto.getJudgeMode());
 
         // 设置测试样例的版本号
         problem.setCaseVersion(String.valueOf(System.currentTimeMillis()));
@@ -787,6 +771,26 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
 
 
         return importProblemVo;
+    }
+
+    private void normalizeAndValidateJudgeMode(Problem problem, String dtoJudgeMode) {
+        String effectiveJudgeMode = !StringUtils.isEmpty(dtoJudgeMode) ? dtoJudgeMode : problem.getJudgeMode();
+        if (!StringUtils.isEmpty(effectiveJudgeMode) && StringUtils.isEmpty(problem.getJudgeMode())) {
+            problem.setJudgeMode(effectiveJudgeMode);
+        }
+        if (Constants.JudgeMode.DEFAULT.getMode().equals(effectiveJudgeMode)) {
+            problem.setSpjLanguage(null).setSpjCode(null);
+        } else if (Constants.JudgeMode.MULTI_PASS.getMode().equals(effectiveJudgeMode)) {
+            if (problem.getMaxPasses() == null) {
+                problem.setMaxPasses(2);
+            }
+            if (problem.getMaxPasses() < 2 || problem.getMaxPasses() > 16) {
+                throw new RuntimeException("Multi-Pass 通信题的最大运行轮数必须在 2 到 16 之间！");
+            }
+            if (Boolean.TRUE.equals(problem.getIsFileIO())) {
+                throw new RuntimeException("Multi-Pass 通信题不支持与 File IO 同时启用！");
+            }
+        }
     }
 
     // 去除每行末尾的空白符

@@ -123,6 +123,17 @@ public class MultiPassJudge extends AbstractJudge {
                         return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory, sb.toString());
                     }
 
+                    // 协议规定：只要产出 nextpass.in 但退出码不是 42，均视为 Judge Error / SE
+                    if (!StringUtils.isEmpty(newNextInId) && !Objects.equals(exitStatus, VALIDATOR_EXIT_AC)) {
+                        StringBuilder sb = new StringBuilder();
+                        sb.append(String.format("[Pass %d] Validator created nextpass.in with unexpected exit code: %s (expected %d)",
+                                pass, exitStatus, VALIDATOR_EXIT_AC));
+                        if (!StringUtils.isEmpty(valStderr)) {
+                            sb.append("\n").append(valStderr);
+                        }
+                        return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory, sb.toString());
+                    }
+
                     if (exitStatus != null && exitStatus == VALIDATOR_EXIT_WA) {
                         String feedback = !StringUtils.isEmpty(judgeMessage) ? judgeMessage : valStderr;
                         String msg = !StringUtils.isEmpty(feedback)

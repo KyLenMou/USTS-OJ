@@ -26,6 +26,7 @@ import top.hcode.hoj.util.JudgeUtils;
 import javax.annotation.Resource;
 import java.io.File;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Slf4j(topic = "hoj")
 @Component
@@ -45,6 +46,8 @@ public class JudgeStrategy {
 
     @Resource
     private JudgeRun judgeRun;
+
+    private final ConcurrentHashMap<Long, Object> extraProgramCompileLocks = new ConcurrentHashMap<>();
 
     public HashMap<String, Object> judge(Problem problem, Judge judge) {
 
@@ -200,115 +203,125 @@ public class JudgeStrategy {
     private Boolean checkOrCompileExtraProgram(Problem problem) throws CompileError, SystemError {
 
         Constants.JudgeMode judgeMode = Constants.JudgeMode.getJudgeMode(problem.getJudgeMode());
-
-        String currentVersion = problem.getCaseVersion();
-
-        LanguageConfig languageConfig;
-
-        String programFilePath;
-
-        String programVersionPath;
-
-        switch (judgeMode) {
-            case DEFAULT:
-                return true;
-            case SPJ:
-                languageConfig = languageConfigLoader.getLanguageConfigByName("SPJ-" + problem.getSpjLanguage());
-
-                programFilePath = Constants.JudgeDir.SPJ_WORKPLACE_DIR.getContent() + File.separator +
-                        problem.getId() + File.separator + languageConfig.getExeName();
-
-                programVersionPath = Constants.JudgeDir.SPJ_WORKPLACE_DIR.getContent() + File.separator +
-                        problem.getId() + File.separator + "version";
-
-                // 如果不存在该已经编译好的程序，则需要再次进行编译
-                if (!FileUtil.exist(programFilePath) || !FileUtil.exist(programVersionPath)) {
-                    boolean isCompileSpjOk = Compiler.compileSpj(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
-                            JudgeUtils.getProblemExtraFileMap(problem, "judge"));
-
-                    FileWriter fileWriter = new FileWriter(programVersionPath);
-                    fileWriter.write(currentVersion);
-                    return isCompileSpjOk;
-                }
-
-                FileReader spjVersionReader = new FileReader(programVersionPath);
-                String recordSpjVersion = spjVersionReader.readString();
-
-                // 版本变动也需要重新编译
-                if (!currentVersion.equals(recordSpjVersion)) {
-                    boolean isCompileSpjOk = Compiler.compileSpj(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
-                            JudgeUtils.getProblemExtraFileMap(problem, "judge"));
-                    FileWriter fileWriter = new FileWriter(programVersionPath);
-                    fileWriter.write(currentVersion);
-                    return isCompileSpjOk;
-                }
-
-                break;
-            case INTERACTIVE:
-                languageConfig = languageConfigLoader.getLanguageConfigByName("INTERACTIVE-" + problem.getSpjLanguage());
-                programFilePath = Constants.JudgeDir.INTERACTIVE_WORKPLACE_DIR.getContent() + File.separator +
-                        problem.getId() + File.separator + languageConfig.getExeName();
-
-                programVersionPath = Constants.JudgeDir.INTERACTIVE_WORKPLACE_DIR.getContent() + File.separator +
-                        problem.getId() + File.separator + "version";
-
-                // 如果不存在该已经编译好的程序，则需要再次进行编译 版本变动也需要重新编译
-                if (!FileUtil.exist(programFilePath) || !FileUtil.exist(programVersionPath)) {
-                    boolean isCompileInteractive = Compiler.compileInteractive(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
-                            JudgeUtils.getProblemExtraFileMap(problem, "judge"));
-                    FileWriter fileWriter = new FileWriter(programVersionPath);
-                    fileWriter.write(currentVersion);
-                    return isCompileInteractive;
-                }
-
-                FileReader interactiveVersionFileReader = new FileReader(programVersionPath);
-                String recordInteractiveVersion = interactiveVersionFileReader.readString();
-
-                // 版本变动也需要重新编译
-                if (!currentVersion.equals(recordInteractiveVersion)) {
-                    boolean isCompileInteractive = Compiler.compileSpj(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
-                            JudgeUtils.getProblemExtraFileMap(problem, "judge"));
-
-                    FileWriter fileWriter = new FileWriter(programVersionPath);
-                    fileWriter.write(currentVersion);
-
-                    return isCompileInteractive;
-                }
-
-                break;
-            case MULTI_PASS:
-                languageConfig = languageConfigLoader.getLanguageConfigByName("MULTIPASS-" + problem.getSpjLanguage());
-                programFilePath = Constants.JudgeDir.MULTI_PASS_WORKPLACE_DIR.getContent() + File.separator +
-                        problem.getId() + File.separator + languageConfig.getExeName();
-
-                programVersionPath = Constants.JudgeDir.MULTI_PASS_WORKPLACE_DIR.getContent() + File.separator +
-                        problem.getId() + File.separator + "version";
-
-                if (!FileUtil.exist(programFilePath) || !FileUtil.exist(programVersionPath)) {
-                    boolean isCompileMultiPass = Compiler.compileMultiPass(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
-                            JudgeUtils.getProblemExtraFileMap(problem, "judge"));
-                    FileWriter fileWriter = new FileWriter(programVersionPath);
-                    fileWriter.write(currentVersion);
-                    return isCompileMultiPass;
-                }
-
-                FileReader multiPassVersionFileReader = new FileReader(programVersionPath);
-                String recordMultiPassVersion = multiPassVersionFileReader.readString();
-
-                if (!currentVersion.equals(recordMultiPassVersion)) {
-                    boolean isCompileMultiPass = Compiler.compileMultiPass(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
-                            JudgeUtils.getProblemExtraFileMap(problem, "judge"));
-                    FileWriter fileWriter = new FileWriter(programVersionPath);
-                    fileWriter.write(currentVersion);
-                    return isCompileMultiPass;
-                }
-
-                break;
-            default:
-                throw new RuntimeException("The problem mode is error:" + judgeMode);
+        if (judgeMode == Constants.JudgeMode.DEFAULT) {
+            return true;
         }
 
-        return true;
+        Object compileLock = problem.getId() != null
+                ? extraProgramCompileLocks.computeIfAbsent(problem.getId(), k -> new Object())
+                : this;
+
+        synchronized (compileLock) {
+            String currentVersion = problem.getCaseVersion() != null ? problem.getCaseVersion() : "";
+
+            LanguageConfig languageConfig;
+
+            String programFilePath;
+
+            String programVersionPath;
+
+            switch (judgeMode) {
+                case SPJ:
+                    languageConfig = languageConfigLoader.getLanguageConfigByName("SPJ-" + problem.getSpjLanguage());
+
+                    programFilePath = Constants.JudgeDir.SPJ_WORKPLACE_DIR.getContent() + File.separator +
+                            problem.getId() + File.separator + languageConfig.getExeName();
+
+                    programVersionPath = Constants.JudgeDir.SPJ_WORKPLACE_DIR.getContent() + File.separator +
+                            problem.getId() + File.separator + "version";
+
+                    // 如果不存在该已经编译好的程序，则需要再次进行编译
+                    if (!FileUtil.exist(programFilePath) || !FileUtil.exist(programVersionPath)) {
+                        boolean isCompileSpjOk = Compiler.compileSpj(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
+                                JudgeUtils.getProblemExtraFileMap(problem, "judge"));
+
+                        FileWriter fileWriter = new FileWriter(programVersionPath);
+                        fileWriter.write(currentVersion);
+                        return isCompileSpjOk;
+                    }
+
+                    FileReader spjVersionReader = new FileReader(programVersionPath);
+                    String recordSpjVersion = spjVersionReader.readString();
+
+                    // 版本变动也需要重新编译
+                    if (!currentVersion.equals(recordSpjVersion)) {
+                        boolean isCompileSpjOk = Compiler.compileSpj(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
+                                JudgeUtils.getProblemExtraFileMap(problem, "judge"));
+                        FileWriter fileWriter = new FileWriter(programVersionPath);
+                        fileWriter.write(currentVersion);
+                        return isCompileSpjOk;
+                    }
+
+                    break;
+                case INTERACTIVE:
+                    languageConfig = languageConfigLoader.getLanguageConfigByName("INTERACTIVE-" + problem.getSpjLanguage());
+                    programFilePath = Constants.JudgeDir.INTERACTIVE_WORKPLACE_DIR.getContent() + File.separator +
+                            problem.getId() + File.separator + languageConfig.getExeName();
+
+                    programVersionPath = Constants.JudgeDir.INTERACTIVE_WORKPLACE_DIR.getContent() + File.separator +
+                            problem.getId() + File.separator + "version";
+
+                    // 如果不存在该已经编译好的程序，则需要再次进行编译 版本变动也需要重新编译
+                    if (!FileUtil.exist(programFilePath) || !FileUtil.exist(programVersionPath)) {
+                        boolean isCompileInteractive = Compiler.compileInteractive(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
+                                JudgeUtils.getProblemExtraFileMap(problem, "judge"));
+                        FileWriter fileWriter = new FileWriter(programVersionPath);
+                        fileWriter.write(currentVersion);
+                        return isCompileInteractive;
+                    }
+
+                    FileReader interactiveVersionFileReader = new FileReader(programVersionPath);
+                    String recordInteractiveVersion = interactiveVersionFileReader.readString();
+
+                    // 版本变动也需要重新编译
+                    if (!currentVersion.equals(recordInteractiveVersion)) {
+                        boolean isCompileInteractive = Compiler.compileSpj(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
+                                JudgeUtils.getProblemExtraFileMap(problem, "judge"));
+
+                        FileWriter fileWriter = new FileWriter(programVersionPath);
+                        fileWriter.write(currentVersion);
+
+                        return isCompileInteractive;
+                    }
+
+                    break;
+                case MULTI_PASS:
+                    languageConfig = languageConfigLoader.getLanguageConfigByName("MULTIPASS-" + problem.getSpjLanguage());
+                    if (languageConfig == null) {
+                        throw new RuntimeException("Unsupported multi-pass validator language:" + problem.getSpjLanguage());
+                    }
+                    programFilePath = Constants.JudgeDir.MULTI_PASS_WORKPLACE_DIR.getContent() + File.separator +
+                            problem.getId() + File.separator + languageConfig.getExeName();
+
+                    programVersionPath = Constants.JudgeDir.MULTI_PASS_WORKPLACE_DIR.getContent() + File.separator +
+                            problem.getId() + File.separator + "version";
+
+                    if (!FileUtil.exist(programFilePath) || !FileUtil.exist(programVersionPath)) {
+                        boolean isCompileMultiPass = Compiler.compileMultiPass(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
+                                JudgeUtils.getProblemExtraFileMap(problem, "judge"));
+                        FileWriter fileWriter = new FileWriter(programVersionPath);
+                        fileWriter.write(currentVersion);
+                        return isCompileMultiPass;
+                    }
+
+                    FileReader multiPassVersionFileReader = new FileReader(programVersionPath);
+                    String recordMultiPassVersion = multiPassVersionFileReader.readString();
+
+                    if (!Objects.equals(currentVersion, recordMultiPassVersion)) {
+                        boolean isCompileMultiPass = Compiler.compileMultiPass(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
+                                JudgeUtils.getProblemExtraFileMap(problem, "judge"));
+                        FileWriter fileWriter = new FileWriter(programVersionPath);
+                        fileWriter.write(currentVersion);
+                        return isCompileMultiPass;
+                    }
+
+                    break;
+                default:
+                    throw new RuntimeException("The problem mode is error:" + judgeMode);
+            }
+
+            return true;
+        }
     }
 
     // 获取判题的运行时间，运行空间，OI得分

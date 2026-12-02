@@ -87,7 +87,7 @@ public class SandboxRun {
             "    tar -xf /w/feedback_in.tar -C /w/feedback\n" +
             "fi\n" +
             "rm -f /w/feedback/nextpass.in\n" +
-            "\"$1\" \"$2\" \"$3\" /w/feedback < \"$4\"\n" +
+            "\"$1\" \"$2\" \"$3\" /w/feedback/ < \"$4\"\n" +
             "rc=$?\n" +
             "if [ -f /w/feedback/nextpass.in ]; then\n" +
             "    mv /w/feedback/nextpass.in /w/nextpass.in\n" +

@@ -752,7 +752,7 @@
                       <el-radio :label="false">
                         {{  $t('m.Standard_IO')}}
                       </el-radio>
-                      <el-radio :label="true">
+                      <el-radio :label="true" :disabled="problem.judgeMode == 'multi-pass'">
                         {{  $t('m.File_IO')}}
                       </el-radio>
                     </el-radio-group>
@@ -1038,6 +1038,7 @@ export default {
       spjRecord: {
         spjCode: "",
         spjLanguage: "",
+        judgeExtraFile: "",
       },
       addUserExtraFile: false,
       addJudgeExtraFile: false,
@@ -1168,7 +1169,7 @@ export default {
       this.codeTemplate = data;
     },
     "problem.spjLanguage"(newVal) {
-      if (this.allSpjLanguage.length) {
+      if (this.allSpjLanguage.length && this.problem.judgeMode != "default") {
         this.spjMode = this.allSpjLanguage.find((item) => {
           return item.name == this.problem.spjLanguage && item.isSpj == true;
         })["contentType"];
@@ -1206,6 +1207,9 @@ export default {
           if (this.problem.judgeExtraFile) {
             this.addJudgeExtraFile = true;
             this.judgeExtraFile = JSON.parse(this.problem.judgeExtraFile);
+            this.spjRecord.judgeExtraFile = this.normalizeExtraFile(
+              this.judgeExtraFile
+            );
           }
           api
             .getGroupProblemCases(this.pid, this.problem.isUploadCase)
@@ -1353,11 +1357,24 @@ export default {
         1
       );
     },
+    normalizeExtraFile(extraFile) {
+      if (!extraFile || Object.keys(extraFile).length === 0) {
+        return "";
+      }
+      const sorted = {};
+      Object.keys(extraFile)
+        .sort()
+        .forEach((key) => {
+          sorted[key] = extraFile[key];
+        });
+      return JSON.stringify(sorted);
+    },
     deleteFile(type, name) {
       if (type == "user") {
         this.$delete(this.userExtraFile, name);
       } else {
         this.$delete(this.judgeExtraFile, name);
+        this.problem.spjCompileOk = false;
       }
     },
     upsertFile(type, name, oldname, content) {
@@ -1377,6 +1394,7 @@ export default {
           this.judgeExtraFile = {};
         }
         this.judgeExtraFile[name] = content;
+        this.problem.spjCompileOk = false;
       }
     },
     problemTypeChange(type) {
@@ -1701,6 +1719,8 @@ export default {
       let isChangeModeCode =
         this.spjRecord.spjLanguage != this.problem.spjLanguage ||
         this.spjRecord.spjCode != this.problem.spjCode ||
+        this.spjRecord.judgeExtraFile !=
+          this.normalizeExtraFile(this.judgeExtraFile) ||
         this.judgeModeRecord != this.problem.judgeMode;
       if (!this.problem.isRemote) {
         if (this.problem.judgeMode != "default") {
@@ -1790,11 +1810,11 @@ export default {
           problemDto["changeModeCode"] = true;
         }
       } else {
-        if (!this.spjRecord.spjCode) {
+        if (this.spjRecord.spjCode || this.judgeModeRecord != "default") {
           problemDto["changeModeCode"] = true;
-          this.problem.spjCode = null;
-          this.problem.spjLanguage = null;
         }
+        this.problem.spjCode = null;
+        this.problem.spjLanguage = null;
       }
       if (this.userExtraFile && Object.keys(this.userExtraFile).length != 0) {
         this.problem.userExtraFile = JSON.stringify(this.userExtraFile);

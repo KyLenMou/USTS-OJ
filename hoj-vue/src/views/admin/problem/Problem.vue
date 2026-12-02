@@ -773,7 +773,7 @@
                   <el-radio :label="false">
                     {{  $t('m.Standard_IO')}}
                   </el-radio>
-                  <el-radio :label="true">
+                  <el-radio :label="true" :disabled="problem.judgeMode == 'multi-pass'">
                     {{  $t('m.File_IO')}}
                   </el-radio>
                 </el-radio-group>
@@ -1040,6 +1040,7 @@ export default {
       spjRecord: {
         spjCode: "",
         spjLanguage: "",
+        judgeExtraFile: "",
       },
       addUserExtraFile: false,
       addJudgeExtraFile: false,
@@ -1240,6 +1241,9 @@ export default {
           if (this.problem.judgeExtraFile) {
             this.addJudgeExtraFile = true;
             this.judgeExtraFile = JSON.parse(this.problem.judgeExtraFile);
+            this.spjRecord.judgeExtraFile = this.normalizeExtraFile(
+              this.judgeExtraFile
+            );
           }
           api
               .admin_getProblemCases(this.pid, this.problem.isUploadCase)
@@ -1397,11 +1401,25 @@ export default {
       );
     },
 
+    normalizeExtraFile(extraFile) {
+      if (!extraFile || Object.keys(extraFile).length === 0) {
+        return "";
+      }
+      const sorted = {};
+      Object.keys(extraFile)
+        .sort()
+        .forEach((key) => {
+          sorted[key] = extraFile[key];
+        });
+      return JSON.stringify(sorted);
+    },
+
     deleteFile(type, name) {
       if (type == "user") {
         this.$delete(this.userExtraFile, name);
       } else {
         this.$delete(this.judgeExtraFile, name);
+        this.problem.spjCompileOk = false;
       }
     },
 
@@ -1422,6 +1440,7 @@ export default {
           this.judgeExtraFile = {};
         }
         this.judgeExtraFile[name] = content;
+        this.problem.spjCompileOk = false;
       }
     },
 
@@ -1771,6 +1790,8 @@ export default {
       let isChangeModeCode =
           this.spjRecord.spjLanguage != this.problem.spjLanguage ||
           this.spjRecord.spjCode != this.problem.spjCode ||
+          this.spjRecord.judgeExtraFile !=
+              this.normalizeExtraFile(this.judgeExtraFile) ||
           this.judgeModeRecord != this.problem.judgeMode;
       if (!this.problem.isRemote) {
         if (this.problem.judgeMode != "default") {
@@ -1870,12 +1891,12 @@ export default {
             problemDto["changeModeCode"] = true;
           }
         } else {
-          // 原本是spj或交互，但现在关闭了
-          if (!this.spjRecord.spjCode) {
+          // 原本是spj、交互或multi-pass，但现在切换回default
+          if (this.spjRecord.spjCode || this.judgeModeRecord != "default") {
             problemDto["changeModeCode"] = true;
-            this.problem.spjCode = null;
-            this.problem.spjLanguage = null;
           }
+          this.problem.spjCode = null;
+          this.problem.spjLanguage = null;
         }
 
         if (this.userExtraFile && Object.keys(this.userExtraFile).length != 0) {

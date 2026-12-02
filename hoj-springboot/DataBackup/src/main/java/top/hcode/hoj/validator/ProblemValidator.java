@@ -85,15 +85,7 @@ public class ProblemValidator {
             throw new StatusFailException("题目的判题模式必须为普通判题(default), 特殊判题(spj), 交互判题(interactive), 多轮通信判题(multi-pass)！");
         }
         if (judgeMode == Constants.JudgeMode.MULTI_PASS) {
-            if (problem.getMaxPasses() == null) {
-                problem.setMaxPasses(2);
-            }
-            if (problem.getMaxPasses() < 2 || problem.getMaxPasses() > 16) {
-                throw new StatusFailException("Multi-Pass 通信题的最大运行轮数必须在 2 到 16 之间！");
-            }
-            if (Boolean.TRUE.equals(problem.getIsFileIO())) {
-                throw new StatusFailException("Multi-Pass 通信题不支持与文件 IO(File IO) 同时启用！");
-            }
+            validateMultiPassConfig(problem);
         }
 
         Constants.JudgeCaseMode judgeCaseMode = Constants.JudgeCaseMode.getJudgeCaseMode(problem.getJudgeCaseMode());
@@ -112,6 +104,18 @@ public class ProblemValidator {
                 throw new StatusFailException("题目的用例模式错误，OI类型的题目只能为默认模式(default)、" +
                         "子任务（最低得分）(subtask_lowest)、 子任务（平均得分）(subtask_average)！");
             }
+        }
+    }
+
+    public void validateMultiPassConfig(Problem problem) throws StatusFailException {
+        if (problem.getMaxPasses() == null) {
+            problem.setMaxPasses(2);
+        }
+        if (problem.getMaxPasses() < 2 || problem.getMaxPasses() > 16) {
+            throw new StatusFailException("Multi-Pass 通信题的最大运行轮数必须在 2 到 16 之间！");
+        }
+        if (Boolean.TRUE.equals(problem.getIsFileIO())) {
+            throw new StatusFailException("Multi-Pass 通信题不支持与文件 IO(File IO) 同时启用！");
         }
     }
 

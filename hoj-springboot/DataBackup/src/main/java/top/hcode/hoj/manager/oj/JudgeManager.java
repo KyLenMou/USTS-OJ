@@ -193,6 +193,10 @@ public class JudgeManager {
             throw new StatusFailException("当前题目不存在！不支持在线调试！");
         }
 
+        if (Constants.JudgeMode.MULTI_PASS.getMode().equals(problem.getJudgeMode())) {
+            throw new StatusFailException("Multi-Pass 通信题暂不支持在线调试，请直接提交代码评测！");
+        }
+
         String uniqueKey = "TEST_JUDGE_" + IdUtil.simpleUUID();
         TestJudgeReq testJudgeReq = new TestJudgeReq();
         testJudgeReq.setMemoryLimit(problem.getMemoryLimit())

@@ -164,7 +164,7 @@ public class MultiPassJudgeTest {
     @Test
     public void test3_nextPassInCleanupRegressionAndWrapperScript() throws SystemError {
         int rmIdx = SandboxRun.MP_WRAPPER_SCRIPT.indexOf("rm -f /w/feedback/nextpass.in");
-        int execIdx = SandboxRun.MP_WRAPPER_SCRIPT.indexOf("\"$1\" \"$2\" \"$3\" /w/feedback < \"$4\"");
+        int execIdx = SandboxRun.MP_WRAPPER_SCRIPT.indexOf("\"$1\" \"$2\" \"$3\" /w/feedback/ < \"$4\"");
         assertTrue(rmIdx > 0, "MP_WRAPPER_SCRIPT must contain rm -f /w/feedback/nextpass.in");
         assertTrue(execIdx > rmIdx, "rm -f /w/feedback/nextpass.in must execute before validator invocation");
 
@@ -325,15 +325,15 @@ public class MultiPassJudgeTest {
         assertEquals(Constants.Judge.STATUS_ACCEPTED.getStatus(), acRes.getInt("status"));
         assertAllDeletedExactlyOnce(deleteCounts, "u_1", "u_2", "u_3", "next_1", "next_2", "fb_1", "fb_2", "fb_3");
 
-        // 7B: WA path
+        // 7B: WA path (validator exits 43 without nextpass.in)
         RecordingSandboxClient waClient = new RecordingSandboxClient();
         waClient.enqueueUser(userResult("Accepted", 0, 50, 2048, "wa_u1"));
         waClient.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "wa_n1", "wa_f1", null, null));
         waClient.enqueueUser(userResult("Accepted", 0, 60, 2048, "wa_u2"));
-        waClient.enqueueValidator(validatorResult("Nonzero Exit Status", 43, "wa_n2_unused", "wa_f2", "WA", null));
+        waClient.enqueueValidator(validatorResult("Nonzero Exit Status", 43, null, "wa_f2", "WA", null));
         assertEquals(Constants.Judge.STATUS_WRONG_ANSWER.getStatus(),
                 new MultiPassJudge(waClient).judge(createJudgeDTO(), createJudgeGlobalDTO(2)).getInt("status"));
-        assertAllDeletedExactlyOnce(waClient.deleteCounts, "wa_u1", "wa_n1", "wa_f1", "wa_u2", "wa_n2_unused", "wa_f2");
+        assertAllDeletedExactlyOnce(waClient.deleteCounts, "wa_u1", "wa_n1", "wa_f1", "wa_u2", "wa_f2");
 
         // 7C: TLE path
         RecordingSandboxClient tleClient = new RecordingSandboxClient();
@@ -364,6 +364,26 @@ public class MultiPassJudgeTest {
         assertThrows(SystemError.class, () ->
                 new MultiPassJudge(exClient).judge(createJudgeDTO(), createJudgeGlobalDTO(2)));
         assertAllDeletedExactlyOnce(exClient.deleteCounts, "ex_u1", "ex_n1", "ex_f1", "ex_u2");
+    }
+
+    /**
+     * 场景 8：Validator 退出码非 42（如 43）却仍产出 nextpass.in 时按协议判 STATUS_SYSTEM_ERROR 并零泄漏回收
+     */
+    @Test
+    public void test8_non42ExitWithNextPassInReturnsSystemError() throws SystemError {
+        RecordingSandboxClient client = new RecordingSandboxClient();
+        client.enqueueUser(userResult("Accepted", 0, 75, 4096, "bad_u1"));
+        client.enqueueValidator(validatorResult("Nonzero Exit Status", 43, "illegal_next_1", "bad_fb_1", null, "buggy validator"));
+
+        MultiPassJudge judge = new MultiPassJudge(client);
+        JSONObject res = judge.judge(createJudgeDTO(), createJudgeGlobalDTO(3));
+
+        assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), res.getInt("status"));
+        assertTrue(res.getStr("errMsg").contains("[Pass 1]"));
+        assertTrue(res.getStr("errMsg").contains("nextpass.in"));
+        assertEquals(1, client.userCalls);
+        assertEquals(1, client.validatorCalls);
+        assertAllDeletedExactlyOnce(client.deleteCounts, "bad_u1", "illegal_next_1", "bad_fb_1");
     }
 
     private void assertAllDeletedExactlyOnce(Map<String, AtomicInteger> deleteCounts, String... expectedIds) {
