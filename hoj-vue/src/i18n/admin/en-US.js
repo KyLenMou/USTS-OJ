@@ -262,7 +262,7 @@ export const m = {
   Interactive_Language: 'Interactive Program Langugae',
   Multi_Pass_Judge: 'Multi-Pass Judge',
   Multi_Pass_Judge_Code: 'Multi-Pass Output Validator Code',
-  Multi_Pass_Judge_Mode_Tips: 'Multi-Pass Judge (ICPC / DOMjudge Multi-Pass standard): the contestant program runs for 2 to 16 isolated passes; after each pass, the Output Validator checks stdout and may write feedbackdir/nextpass.in to trigger the next pass (exit code 42 for AC/continue, 43 for WA)',
+  Multi_Pass_Judge_Mode_Tips: 'Multi-Pass Judge (ICPC / DOMjudge Multi-Pass standard): the contestant program runs for 2 to 16 isolated passes (with the time limit applied independently per pass); after each pass, the Output Validator checks stdout and may write feedbackdir/nextpass.in to trigger the next pass (exit code 42 for AC/continue, 43 for WA)',
   Multi_Pass_Language: 'Multi-Pass Validator Language',
   Multi_Pass_Max_Passes: 'Max Passes',
   Multi_Pass_File_IO_Conflict: 'Multi-Pass mode cannot be enabled together with File IO; switched back to Standard IO',

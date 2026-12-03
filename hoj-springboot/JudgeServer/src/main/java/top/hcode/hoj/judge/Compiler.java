@@ -14,6 +14,7 @@ import top.hcode.hoj.util.JudgeUtils;
 import java.io.File;
 import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * @Author: Himit_ZH
@@ -21,6 +22,15 @@ import java.util.List;
  * @Description: 判题流程解耦重构2.0，该类只负责编译
  */
 public class Compiler {
+
+    private static final ConcurrentHashMap<Long, Object> EXTRA_PROGRAM_COMPILE_LOCKS = new ConcurrentHashMap<>();
+
+    public static Object getExtraProgramCompileLock(Long pid) {
+        if (pid == null) {
+            return new Object();
+        }
+        return EXTRA_PROGRAM_COMPILE_LOCKS.computeIfAbsent(pid, k -> new Object());
+    }
 
     public static String compile(LanguageConfig languageConfig, String code,
                                  String language, HashMap<String, String> extraFiles) throws SystemError, CompileError, SubmitError {
@@ -139,28 +149,29 @@ public class Compiler {
         LanguageConfig languageConfig = languageConfigLoader.getLanguageConfigByName("MULTIPASS-" + language);
 
         if (languageConfig == null) {
-            throw new RuntimeException("Unsupported multi-pass validator language:" + language);
+            String msg = "Unsupported multi-pass validator language:" + language;
+            throw new SystemError(msg, msg, msg);
         }
 
-        boolean copyOutExe = true;
-        if (pid == null) {
-            copyOutExe = false;
-        }
+        boolean copyOutExe = pid != null;
 
-        JSONArray res = SandboxRun.compile(languageConfig.getMaxCpuTime(),
-                languageConfig.getMaxRealTime(),
-                languageConfig.getMaxMemory(),
-                256 * 1024 * 1024L,
-                languageConfig.getSrcName(),
-                languageConfig.getExeName(),
-                parseCompileCommand(languageConfig.getCompileCommand()),
-                languageConfig.getCompileEnvs(),
-                code,
-                extraFiles,
-                false,
-                copyOutExe,
-                Constants.JudgeDir.MULTI_PASS_WORKPLACE_DIR.getContent() + File.separator + pid
-        );
+        JSONArray res;
+        synchronized (getExtraProgramCompileLock(pid)) {
+            res = SandboxRun.compile(languageConfig.getMaxCpuTime(),
+                    languageConfig.getMaxRealTime(),
+                    languageConfig.getMaxMemory(),
+                    256 * 1024 * 1024L,
+                    languageConfig.getSrcName(),
+                    languageConfig.getExeName(),
+                    parseCompileCommand(languageConfig.getCompileCommand()),
+                    languageConfig.getCompileEnvs(),
+                    code,
+                    extraFiles,
+                    false,
+                    copyOutExe,
+                    Constants.JudgeDir.MULTI_PASS_WORKPLACE_DIR.getContent() + File.separator + pid
+            );
+        }
         JSONObject compileResult = (JSONObject) res.get(0);
         if (compileResult.getInt("status").intValue() != Constants.Judge.STATUS_ACCEPTED.getStatus()) {
             throw new SystemError("Multi-Pass Validator Code Compile Error.", ((JSONObject) compileResult.get("files")).getStr("stdout"),

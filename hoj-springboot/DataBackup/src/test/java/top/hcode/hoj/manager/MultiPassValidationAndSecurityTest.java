@@ -10,17 +10,25 @@ import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
 import top.hcode.hoj.common.exception.StatusFailException;
 import top.hcode.hoj.common.exception.StatusForbiddenException;
+import top.hcode.hoj.common.exception.StatusNotFoundException;
+import top.hcode.hoj.common.result.CommonResult;
+import top.hcode.hoj.common.result.ResultStatus;
 import top.hcode.hoj.dao.contest.ContestEntityService;
 import top.hcode.hoj.dao.contest.ContestProblemEntityService;
+import top.hcode.hoj.dao.group.GroupEntityService;
 import top.hcode.hoj.dao.judge.JudgeEntityService;
 import top.hcode.hoj.dao.problem.*;
 import top.hcode.hoj.dao.user.UserInfoEntityService;
+import top.hcode.hoj.judge.Dispatcher;
 import top.hcode.hoj.manager.file.TestCaseManager;
+import top.hcode.hoj.manager.group.problem.GroupProblemManager;
 import top.hcode.hoj.manager.oj.ContestManager;
 import top.hcode.hoj.manager.oj.JudgeManager;
+import top.hcode.hoj.pojo.dto.CompileDTO;
 import top.hcode.hoj.pojo.dto.TestJudgeDTO;
 import top.hcode.hoj.pojo.entity.contest.Contest;
 import top.hcode.hoj.pojo.entity.contest.ContestProblem;
+import top.hcode.hoj.pojo.entity.group.Group;
 import top.hcode.hoj.pojo.entity.problem.Language;
 import top.hcode.hoj.pojo.entity.problem.Problem;
 import top.hcode.hoj.pojo.entity.problem.ProblemLanguage;
@@ -193,5 +201,83 @@ class MultiPassValidationAndSecurityTest {
         when(groupValidator.isGroupAdmin("u-member", 5L)).thenReturn(false);
 
         assertThrows(StatusForbiddenException.class, () -> testCaseManager.downloadTestcase(20L, null));
+    }
+
+    @Test
+    void groupCompileMultiPassRejectsMissingOrCrossGroupProblem() {
+        GroupProblemManager manager = new GroupProblemManager();
+        GroupEntityService groupEntityService = mock(GroupEntityService.class);
+        ProblemEntityService problemEntityService = mock(ProblemEntityService.class);
+        GroupValidator groupValidator = mock(GroupValidator.class);
+        Dispatcher dispatcher = mock(Dispatcher.class);
+
+        ReflectionTestUtils.setField(manager, "groupEntityService", groupEntityService);
+        ReflectionTestUtils.setField(manager, "problemEntityService", problemEntityService);
+        ReflectionTestUtils.setField(manager, "groupValidator", groupValidator);
+        ReflectionTestUtils.setField(manager, "dispatcher", dispatcher);
+        ReflectionTestUtils.setField(manager, "judgeToken", "test-token");
+
+        when(groupEntityService.getById(5L)).thenReturn(new Group().setId(5L).setStatus(0));
+        when(groupValidator.isGroupAdmin("u-member", 5L)).thenReturn(true);
+
+        CompileDTO missingProblem = new CompileDTO();
+        missingProblem.setPid(404L);
+        missingProblem.setCode("int main(){return 42;}");
+        missingProblem.setLanguage("C++");
+        when(problemEntityService.getById(404L)).thenReturn(null);
+        assertThrows(StatusNotFoundException.class, () -> manager.compileMultiPass(missingProblem, 5L));
+
+        CompileDTO crossGroupProblem = new CompileDTO();
+        crossGroupProblem.setPid(88L);
+        crossGroupProblem.setCode("int main(){return 42;}");
+        crossGroupProblem.setLanguage("C++");
+        when(problemEntityService.getById(88L)).thenReturn(new Problem().setId(88L).setGid(99L));
+        assertThrows(StatusForbiddenException.class, () -> manager.compileMultiPass(crossGroupProblem, 5L));
+
+        CompileDTO publicProblem = new CompileDTO();
+        publicProblem.setPid(77L);
+        publicProblem.setCode("int main(){return 42;}");
+        publicProblem.setLanguage("C++");
+        when(problemEntityService.getById(77L)).thenReturn(new Problem().setId(77L).setGid(null));
+        assertThrows(StatusForbiddenException.class, () -> manager.compileMultiPass(publicProblem, 5L));
+
+        verifyNoInteractions(dispatcher);
+    }
+
+    @Test
+    void groupCompileMultiPassPropagatesDispatchFailuresAndSucceedsWhenOk() {
+        GroupProblemManager manager = new GroupProblemManager();
+        GroupEntityService groupEntityService = mock(GroupEntityService.class);
+        ProblemEntityService problemEntityService = mock(ProblemEntityService.class);
+        GroupValidator groupValidator = mock(GroupValidator.class);
+        Dispatcher dispatcher = mock(Dispatcher.class);
+
+        ReflectionTestUtils.setField(manager, "groupEntityService", groupEntityService);
+        ReflectionTestUtils.setField(manager, "problemEntityService", problemEntityService);
+        ReflectionTestUtils.setField(manager, "groupValidator", groupValidator);
+        ReflectionTestUtils.setField(manager, "dispatcher", dispatcher);
+        ReflectionTestUtils.setField(manager, "judgeToken", "test-token");
+
+        when(groupEntityService.getById(5L)).thenReturn(new Group().setId(5L).setStatus(0));
+        when(groupValidator.isGroupAdmin("u-member", 5L)).thenReturn(true);
+        when(problemEntityService.getById(20L)).thenReturn(new Problem().setId(20L).setGid(5L));
+
+        CompileDTO dto = new CompileDTO();
+        dto.setPid(20L);
+        dto.setCode("int main(){return 42;}");
+        dto.setLanguage("C++");
+
+        when(dispatcher.dispatch(eq(Constants.TaskType.COMPILE_MULTI_PASS), any())).thenReturn(null);
+        assertThrows(StatusFailException.class, () -> manager.compileMultiPass(dto, 5L));
+
+        when(dispatcher.dispatch(eq(Constants.TaskType.COMPILE_MULTI_PASS), any()))
+                .thenReturn(CommonResult.errorResponse("validator compile failed", ResultStatus.SYSTEM_ERROR));
+        StatusFailException failEx = assertThrows(StatusFailException.class, () -> manager.compileMultiPass(dto, 5L));
+        assertEquals("validator compile failed", failEx.getMessage());
+
+        when(dispatcher.dispatch(eq(Constants.TaskType.COMPILE_MULTI_PASS), any()))
+                .thenReturn(CommonResult.successResponse());
+        assertDoesNotThrow(() -> manager.compileMultiPass(dto, 5L));
+        assertEquals("test-token", dto.getToken());
     }
 }

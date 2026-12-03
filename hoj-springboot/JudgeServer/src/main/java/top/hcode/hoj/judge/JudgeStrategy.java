@@ -26,7 +26,6 @@ import top.hcode.hoj.util.JudgeUtils;
 import javax.annotation.Resource;
 import java.io.File;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 
 @Slf4j(topic = "hoj")
 @Component
@@ -46,8 +45,6 @@ public class JudgeStrategy {
 
     @Resource
     private JudgeRun judgeRun;
-
-    private final ConcurrentHashMap<Long, Object> extraProgramCompileLocks = new ConcurrentHashMap<>();
 
     public HashMap<String, Object> judge(Problem problem, Judge judge) {
 
@@ -207,9 +204,7 @@ public class JudgeStrategy {
             return true;
         }
 
-        Object compileLock = problem.getId() != null
-                ? extraProgramCompileLocks.computeIfAbsent(problem.getId(), k -> new Object())
-                : this;
+        Object compileLock = Compiler.getExtraProgramCompileLock(problem.getId());
 
         synchronized (compileLock) {
             String currentVersion = problem.getCaseVersion() != null ? problem.getCaseVersion() : "";
@@ -275,7 +270,7 @@ public class JudgeStrategy {
 
                     // 版本变动也需要重新编译
                     if (!currentVersion.equals(recordInteractiveVersion)) {
-                        boolean isCompileInteractive = Compiler.compileSpj(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
+                        boolean isCompileInteractive = Compiler.compileInteractive(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
                                 JudgeUtils.getProblemExtraFileMap(problem, "judge"));
 
                         FileWriter fileWriter = new FileWriter(programVersionPath);
@@ -288,7 +283,8 @@ public class JudgeStrategy {
                 case MULTI_PASS:
                     languageConfig = languageConfigLoader.getLanguageConfigByName("MULTIPASS-" + problem.getSpjLanguage());
                     if (languageConfig == null) {
-                        throw new RuntimeException("Unsupported multi-pass validator language:" + problem.getSpjLanguage());
+                        String msg = "Unsupported multi-pass validator language:" + problem.getSpjLanguage();
+                        throw new SystemError(msg, msg, msg);
                     }
                     programFilePath = Constants.JudgeDir.MULTI_PASS_WORKPLACE_DIR.getContent() + File.separator +
                             problem.getId() + File.separator + languageConfig.getExeName();
