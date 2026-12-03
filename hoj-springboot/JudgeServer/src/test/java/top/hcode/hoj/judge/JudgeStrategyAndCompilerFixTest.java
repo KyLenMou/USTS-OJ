@@ -1,0 +1,171 @@
+package top.hcode.hoj.judge;
+
+import cn.hutool.json.JSONArray;
+import cn.hutool.json.JSONObject;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
+import top.hcode.hoj.common.CommonResult;
+import top.hcode.hoj.common.ResultStatus;
+import top.hcode.hoj.common.exception.SystemError;
+import top.hcode.hoj.controller.JudgeController;
+import top.hcode.hoj.judge.entity.JudgeGlobalDTO;
+import top.hcode.hoj.judge.entity.LanguageConfig;
+import top.hcode.hoj.judge.task.MultiPassJudge;
+import top.hcode.hoj.pojo.dto.CompileDTO;
+import top.hcode.hoj.pojo.entity.problem.Problem;
+import top.hcode.hoj.service.JudgeService;
+import top.hcode.hoj.util.Constants;
+
+import java.io.File;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.Collections;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+public class JudgeStrategyAndCompilerFixTest {
+
+    @Test
+    public void extraProgramCompileLockIsSharedByPidAndDistinctAcrossProblems() {
+        Object firstLock = Compiler.getExtraProgramCompileLock(101L);
+        Object secondLock = Compiler.getExtraProgramCompileLock(101L);
+        Object otherProblemLock = Compiler.getExtraProgramCompileLock(102L);
+
+        assertNotNull(firstLock);
+        assertSame(firstLock, secondLock);
+        assertNotSame(firstLock, otherProblemLock);
+
+        Object nullLock1 = Compiler.getExtraProgramCompileLock(null);
+        Object nullLock2 = Compiler.getExtraProgramCompileLock(null);
+        assertNotNull(nullLock1);
+        assertNotSame(nullLock1, nullLock2);
+    }
+
+    @Test
+    public void multiPassValidatorDirBindsToPidAndSanitizedVersion() {
+        String base = Constants.JudgeDir.MULTI_PASS_WORKPLACE_DIR.getContent() + File.separator + "101" + File.separator;
+        String v1Dir = Compiler.getMultiPassValidatorDir(101L, "1733200000001");
+        String v2Dir = Compiler.getMultiPassValidatorDir(101L, "1733200000002");
+
+        assertEquals(base + "1733200000001", v1Dir);
+        assertEquals(base + "1733200000002", v2Dir);
+        assertNotEquals(v1Dir, v2Dir);
+
+        assertEquals(base + "default", Compiler.getMultiPassValidatorDir(101L, null));
+        assertEquals(base + "default", Compiler.getMultiPassValidatorDir(101L, ""));
+
+        String traversalDir = Compiler.getMultiPassValidatorDir(101L, "../../etc/passwd");
+        assertTrue(traversalDir.startsWith(base));
+        String versionSegment = traversalDir.substring(base.length());
+        assertFalse(versionSegment.contains(".."));
+        assertFalse(versionSegment.contains("/"));
+        assertFalse(versionSegment.contains("\\"));
+        assertNotEquals(Compiler.getMultiPassValidatorDir(101L, "a/b"),
+                Compiler.getMultiPassValidatorDir(101L, "a:b"));
+    }
+
+    @Test
+    public void judgeRunWiresVersionBoundValidatorPathIntoJudgeGlobalDto() throws Exception {
+        JudgeRun judgeRun = new JudgeRun();
+        LanguageConfigLoader loader = mock(LanguageConfigLoader.class);
+        MultiPassJudge multiPassJudge = mock(MultiPassJudge.class);
+
+        ReflectionTestUtils.setField(judgeRun, "languageConfigLoader", loader);
+        ReflectionTestUtils.setField(judgeRun, "multiPassJudge", multiPassJudge);
+
+        LanguageConfig userCfg = new LanguageConfig();
+        userCfg.setExeName("main");
+        userCfg.setRunCommand("/w/main");
+
+        LanguageConfig mpCfg = new LanguageConfig();
+        mpCfg.setExeName("validator");
+        mpCfg.setRunCommand("/w/validator");
+
+        when(loader.getLanguageConfigByName("C++")).thenReturn(userCfg);
+        when(loader.getLanguageConfigByName("MULTIPASS-C++")).thenReturn(mpCfg);
+
+        when(multiPassJudge.judge(any(), any())).thenReturn(new JSONObject().set("status", 0).set("time", 10L).set("memory", 1024L));
+
+        Problem problem = new Problem()
+                .setId(55L)
+                .setProblemId("P55")
+                .setType(Constants.Contest.TYPE_ACM.getCode())
+                .setTimeLimit(1000)
+                .setMemoryLimit(256)
+                .setStackLimit(128)
+                .setJudgeMode(Constants.JudgeMode.MULTI_PASS.getMode())
+                .setSpjLanguage("C++")
+                .setCaseVersion("1733200009999")
+                .setMaxPasses(3)
+                .setIsRemoveEndBlank(true)
+                .setIsFileIO(false);
+
+        JSONObject testCasesInfo = new JSONObject();
+        testCasesInfo.set("testCases", new JSONArray().put(new JSONObject()
+                .set("caseId", 1L)
+                .set("inputName", "1.in")
+                .set("outputName", "1.ans")
+                .set("outputSize", 16L)
+                .set("score", 100)
+                .set("groupNum", 1)));
+
+        judgeRun.judgeAllCase(777L, problem, "C++", "/judge/test_case/problem_55", testCasesInfo,
+                "u_file_1", null, false, Constants.JudgeCaseMode.DEFAULT.getMode());
+
+        ArgumentCaptor<JudgeGlobalDTO> dtoCaptor = ArgumentCaptor.forClass(JudgeGlobalDTO.class);
+        verify(multiPassJudge).judge(any(), dtoCaptor.capture());
+
+        String expectedValidatorPath = Compiler.getMultiPassValidatorDir(55L, "1733200009999")
+                + File.separator + "validator";
+        assertEquals(expectedValidatorPath, dtoCaptor.getValue().getMultiPassValidatorPath());
+    }
+
+    @Test
+    public void checkOrCompileExtraProgramThrowsSystemErrorOnUnsupportedMultiPassLanguage() throws Exception {
+        JudgeStrategy judgeStrategy = new JudgeStrategy();
+        LanguageConfigLoader languageConfigLoader = mock(LanguageConfigLoader.class);
+        ReflectionTestUtils.setField(judgeStrategy, "languageConfigLoader", languageConfigLoader);
+        when(languageConfigLoader.getLanguageConfigByName("MULTIPASS-Python")).thenReturn(null);
+
+        Problem problem = new Problem()
+                .setId(101L)
+                .setJudgeMode(Constants.JudgeMode.MULTI_PASS.getMode())
+                .setSpjLanguage("Python")
+                .setSpjCode("print(42)");
+
+        Method method = JudgeStrategy.class.getDeclaredMethod("checkOrCompileExtraProgram", Problem.class);
+        method.setAccessible(true);
+
+        InvocationTargetException ex = assertThrows(InvocationTargetException.class,
+                () -> method.invoke(judgeStrategy, problem));
+        assertTrue(ex.getCause() instanceof SystemError);
+        SystemError systemError = (SystemError) ex.getCause();
+        assertEquals("Unsupported multi-pass validator language:Python", systemError.getMessage());
+        assertEquals("Unsupported multi-pass validator language:Python", systemError.getStderr());
+    }
+
+    @Test
+    public void judgeControllerCompileMultiPassReturnsSystemErrorOnUnsupportedLanguage() throws Exception {
+        JudgeController controller = new JudgeController();
+        JudgeService judgeService = mock(JudgeService.class);
+        ReflectionTestUtils.setField(controller, "judgeService", judgeService);
+        ReflectionTestUtils.setField(controller, "judgeToken", "tok");
+
+        String msg = "Unsupported multi-pass validator language:Python";
+        doThrow(new SystemError(msg, msg, msg)).when(judgeService)
+                .compileMultiPass(any(), any(), any(), any());
+
+        CompileDTO dto = new CompileDTO();
+        dto.setToken("tok");
+        dto.setCode("print(42)");
+        dto.setLanguage("Python");
+        dto.setPid(101L);
+
+        CommonResult<Void> result = controller.compileMultiPass(dto);
+        assertEquals(ResultStatus.SYSTEM_ERROR.getStatus(), result.getStatus());
+        assertEquals(msg, result.getMsg());
+    }
+}

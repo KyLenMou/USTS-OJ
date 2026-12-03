@@ -6,6 +6,7 @@ import org.apache.shiro.SecurityUtils;
 import org.springframework.stereotype.Component;
 import top.hcode.hoj.common.exception.StatusFailException;
 import top.hcode.hoj.dao.user.UserInfoEntityService;
+import top.hcode.hoj.pojo.dto.ProblemDTO;
 import top.hcode.hoj.pojo.entity.problem.Problem;
 import top.hcode.hoj.pojo.entity.user.UserInfo;
 import top.hcode.hoj.shiro.AccountProfile;
@@ -69,6 +70,22 @@ public class ProblemValidator {
         }
     }
 
+    public String syncAndValidateJudgeMode(ProblemDTO problemDto) throws StatusFailException {
+        if (problemDto == null || problemDto.getProblem() == null) {
+            throw new StatusFailException("题目的配置项不能为空！");
+        }
+        Problem problem = problemDto.getProblem();
+        String dtoMode = StrUtil.trimToNull(problemDto.getJudgeMode());
+        String problemMode = StrUtil.trimToNull(problem.getJudgeMode());
+        if (dtoMode != null && problemMode != null && !Objects.equals(dtoMode, problemMode)) {
+            throw new StatusFailException("题目的判题模式参数不一致！");
+        }
+        String effectiveMode = dtoMode != null ? dtoMode : problemMode;
+        problem.setJudgeMode(effectiveMode);
+        problemDto.setJudgeMode(effectiveMode);
+        return effectiveMode;
+    }
+
     private void defaultValidate(Problem problem) throws StatusFailException {
         Constants.ProblemType type = Constants.ProblemType.getProblemType(problem.getType());
         if (type == null) {
@@ -82,7 +99,10 @@ public class ProblemValidator {
 
         Constants.JudgeMode judgeMode = Constants.JudgeMode.getJudgeMode(problem.getJudgeMode());
         if (judgeMode == null) {
-            throw new StatusFailException("题目的判题模式必须为普通判题(default), 特殊判题(spj), 交互判题(interactive)！");
+            throw new StatusFailException("题目的判题模式必须为普通判题(default), 特殊判题(spj), 交互判题(interactive), 多轮通信判题(multi-pass)！");
+        }
+        if (judgeMode == Constants.JudgeMode.MULTI_PASS) {
+            validateMultiPassConfig(problem);
         }
 
         Constants.JudgeCaseMode judgeCaseMode = Constants.JudgeCaseMode.getJudgeCaseMode(problem.getJudgeCaseMode());
@@ -101,6 +121,21 @@ public class ProblemValidator {
                 throw new StatusFailException("题目的用例模式错误，OI类型的题目只能为默认模式(default)、" +
                         "子任务（最低得分）(subtask_lowest)、 子任务（平均得分）(subtask_average)！");
             }
+        }
+    }
+
+    public void validateMultiPassConfig(Problem problem) throws StatusFailException {
+        if (problem.getMaxPasses() == null) {
+            problem.setMaxPasses(2);
+        }
+        if (problem.getIsMultiPassInteractive() == null) {
+            problem.setIsMultiPassInteractive(false);
+        }
+        if (problem.getMaxPasses() < 2 || problem.getMaxPasses() > 16) {
+            throw new StatusFailException("Multi-Pass 通信题的最大运行轮数必须在 2 到 16 之间！");
+        }
+        if (Boolean.TRUE.equals(problem.getIsFileIO())) {
+            throw new StatusFailException("Multi-Pass 通信题不支持与文件 IO(File IO) 同时启用！");
         }
     }
 

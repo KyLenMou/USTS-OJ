@@ -1,0 +1,549 @@
+diff --git a/cmd/go-judge/model/model.go b/cmd/go-judge/model/model.go
+index 3db446e..1f1349f 100644
+--- a/cmd/go-judge/model/model.go
++++ b/cmd/go-judge/model/model.go
+@@ -67,9 +67,10 @@ type PipeMap struct {
+ 
+ // Request defines single worker request
+ type Request struct {
+-	RequestID   string    `json:"requestId"`
+-	Cmd         []Cmd     `json:"cmd"`
+-	PipeMapping []PipeMap `json:"pipeMapping"`
++	RequestID        string    `json:"requestId"`
++	Cmd              []Cmd     `json:"cmd"`
++	InteractionLimit uint64    `json:"interactionLimit,omitempty"`
++	PipeMapping      []PipeMap `json:"pipeMapping"`
+ }
+ 
+ // Status offers JSON marshal for envexec.Status
+@@ -93,15 +94,18 @@ func (s *Status) UnmarshalJSON(b []byte) error {
+ 
+ // Result defines single command result
+ type Result struct {
+-	Status     Status              `json:"status"`
+-	ExitStatus int                 `json:"exitStatus"`
+-	Error      string              `json:"error,omitempty"`
+-	Time       uint64              `json:"time"`
+-	Memory     uint64              `json:"memory"`
+-	RunTime    uint64              `json:"runTime"`
+-	Files      map[string]string   `json:"files,omitempty"`
+-	FileIDs    map[string]string   `json:"fileIds,omitempty"`
+-	FileError  []envexec.FileError `json:"fileError,omitempty"`
++	Status              Status              `json:"status"`
++	ExitStatus          int                 `json:"exitStatus"`
++	Error               string              `json:"error,omitempty"`
++	Time                uint64              `json:"time"`
++	Memory              uint64              `json:"memory"`
++	CompletedAt         uint64              `json:"completedAt,omitempty"`
++	PipeOverflowAt      uint64              `json:"pipeOverflowAt,omitempty"`
++	InteractionTimedOut bool                `json:"interactionTimedOut,omitempty"`
++	RunTime             uint64              `json:"runTime"`
++	Files               map[string]string   `json:"files,omitempty"`
++	FileIDs             map[string]string   `json:"fileIds,omitempty"`
++	FileError           []envexec.FileError `json:"fileError,omitempty"`
+ 
+ 	files []string
+ 	Buffs map[string][]byte `json:"-"`
+@@ -180,9 +184,10 @@ func ConvertResponse(r worker.Response, mmap bool) (ret Response, err error) {
+ // ConvertRequest converts json request into worker request
+ func ConvertRequest(r *Request, srcPrefix []string) (*worker.Request, error) {
+ 	req := &worker.Request{
+-		RequestID:   r.RequestID,
+-		Cmd:         make([]worker.Cmd, 0, len(r.Cmd)),
+-		PipeMapping: make([]worker.PipeMap, 0, len(r.PipeMapping)),
++		RequestID:        r.RequestID,
++		InteractionLimit: time.Duration(r.InteractionLimit),
++		Cmd:              make([]worker.Cmd, 0, len(r.Cmd)),
++		PipeMapping:      make([]worker.PipeMap, 0, len(r.PipeMapping)),
+ 	}
+ 	for _, c := range r.Cmd {
+ 		wc, err := convertCmd(c, srcPrefix)
+@@ -199,14 +204,17 @@ func ConvertRequest(r *Request, srcPrefix []string) (*worker.Request, error) {
+ 
+ func convertResult(r worker.Result, mmap bool) (Result, error) {
+ 	res := Result{
+-		Status:     Status(r.Status),
+-		ExitStatus: r.ExitStatus,
+-		Error:      r.Error,
+-		Time:       uint64(r.Time),
+-		RunTime:    uint64(r.RunTime),
+-		Memory:     uint64(r.Memory),
+-		FileIDs:    r.FileIDs,
+-		FileError:  r.FileError,
++		Status:              Status(r.Status),
++		ExitStatus:          r.ExitStatus,
++		Error:               r.Error,
++		Time:                uint64(r.Time),
++		RunTime:             uint64(r.RunTime),
++		CompletedAt:         uint64(r.CompletedAt),
++		PipeOverflowAt:      uint64(r.PipeOverflowAt),
++		InteractionTimedOut: r.InteractionTimedOut,
++		Memory:              uint64(r.Memory),
++		FileIDs:             r.FileIDs,
++		FileError:           r.FileError,
+ 	}
+ 	if r.Files != nil {
+ 		res.Files = make(map[string]string)
+diff --git a/envexec/bounded_pipe_test.go b/envexec/bounded_pipe_test.go
+new file mode 100644
+index 0000000..cfc8b6a
+--- /dev/null
++++ b/envexec/bounded_pipe_test.go
+@@ -0,0 +1,70 @@
++package envexec
++
++import (
++	"context"
++	"io"
++	"testing"
++	"time"
++)
++
++func TestBoundedPipeForwardsOnlyTheLimit(t *testing.T) {
++	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
++	defer cancel()
++	sourceDone := make(chan struct{})
++	out, in, collect, err := boundedPipe(ctx, 4, sourceDone)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer out.Close()
++	defer in.Close()
++	go func() {
++		defer in.Close()
++		_, _ = io.WriteString(in, "excess")
++		close(sourceDone)
++	}()
++	got, err := io.ReadAll(out)
++	if err != nil || string(got) != "exce" {
++		t.Fatalf("got %q, %v", got, err)
++	}
++	<-collect.done
++	if collect.overflow.at.IsZero() {
++		t.Fatal("missing overflow")
++	}
++}
++
++func TestBoundedPipeWaitsForSourceExitBeforeEOF(t *testing.T) {
++	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
++	defer cancel()
++	sourceDone := make(chan struct{})
++	out, in, collect, err := boundedPipe(ctx, 4, sourceDone)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer out.Close()
++	defer in.Close()
++	if _, err := io.WriteString(in, "four"); err != nil {
++		t.Fatal(err)
++	}
++	in.Close()
++	var got [4]byte
++	if _, err := io.ReadFull(out, got[:]); err != nil || string(got[:]) != "four" {
++		t.Fatalf("got %q, %v", got[:], err)
++	}
++	if err := out.SetReadDeadline(time.Now().Add(20 * time.Millisecond)); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := out.Read(got[:]); err == nil || err == io.EOF {
++		t.Fatalf("got EOF before source exit: %v", err)
++	}
++	close(sourceDone)
++	if err := out.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := out.Read(got[:]); err != io.EOF {
++		t.Fatalf("expected EOF after source exit: %v", err)
++	}
++	<-collect.done
++	if !collect.overflow.at.IsZero() {
++		t.Fatal("exactly the limit should not overflow")
++	}
++}
+diff --git a/envexec/cmd.go b/envexec/cmd.go
+index 6484634..2a6dc1e 100644
+--- a/envexec/cmd.go
++++ b/envexec/cmd.go
+@@ -75,9 +75,12 @@ type Result struct {
+ 
+ 	Error string // error
+ 
+-	Time    time.Duration
+-	RunTime time.Duration
+-	Memory  Size // byte
++	Time                time.Duration
++	RunTime             time.Duration
++	CompletedAt         time.Duration
++	PipeOverflowAt      time.Duration
++	InteractionTimedOut bool
++	Memory              Size // byte
+ 
+ 	// Files stores copy out files
+ 	Files map[string]*os.File
+diff --git a/envexec/file_collect.go b/envexec/file_collect.go
+index c991837..24c579d 100644
+--- a/envexec/file_collect.go
++++ b/envexec/file_collect.go
+@@ -103,6 +103,9 @@ func copyOutAndCollect(m Environment, c *Cmd, ptc []pipeCollector, newStoreFile
+ 				}
+ 			}()
+ 			<-p.done
++			if p.overflow != nil {
++				return nil
++			}
+ 			if p.storage {
+ 				put(p.buffer, p.name)
+ 				if fi, err := p.buffer.Stat(); err == nil && fi.Size() > int64(p.limit) {
+diff --git a/envexec/file_pipe.go b/envexec/file_pipe.go
+index c50159d..3906a37 100644
+--- a/envexec/file_pipe.go
++++ b/envexec/file_pipe.go
+@@ -3,6 +3,7 @@ package envexec
+ import (
+ 	"io"
+ 	"os"
++	"time"
+ )
+ 
+ type pipeBuffer struct {
+@@ -13,11 +14,16 @@ type pipeBuffer struct {
+ }
+ 
+ type pipeCollector struct {
+-	done    <-chan struct{}
+-	buffer  *os.File
+-	limit   Size
+-	name    string
+-	storage bool
++	done     <-chan struct{}
++	buffer   *os.File
++	limit    Size
++	name     string
++	storage  bool
++	overflow *pipeOverflow
++}
++
++type pipeOverflow struct {
++	at time.Time
+ }
+ 
+ func newPipe(writer io.Writer, limit Size) (<-chan struct{}, *os.File, error) {
+diff --git a/envexec/file_prepare.go b/envexec/file_prepare.go
+index b44aa3c..e4b15fc 100644
+--- a/envexec/file_prepare.go
++++ b/envexec/file_prepare.go
+@@ -1,10 +1,12 @@
+ package envexec
+ 
+ import (
++	"context"
+ 	"fmt"
+ 	"io"
+ 	"os"
+ 	"sync"
++	"time"
+ 
+ 	"github.com/creack/pty"
+ )
+@@ -84,7 +86,7 @@ func prepareCmdFdTTY(c *Cmd, count int, newStoreFile NewStoreFile) (f []*os.File
+ 			if err != nil {
+ 				return nil, nil, fmt.Errorf("failed to create store file %v", err)
+ 			}
+-			pipeToCollect = append(pipeToCollect, pipeCollector{done, buf, t.Limit, t.Name, true})
++			pipeToCollect = append(pipeToCollect, pipeCollector{done, buf, t.Limit, t.Name, true, nil})
+ 
+ 			wg.Add(1)
+ 			go func() {
+@@ -181,7 +183,7 @@ func prepareCmdFd(c *Cmd, count int, newFileStore NewStoreFile) (f []*os.File, p
+ 				cf[t.Name] = b.W
+ 
+ 				files[j] = b.W
+-				pipeToCollect = append(pipeToCollect, pipeCollector{b.Done, b.Buffer, t.Limit, t.Name, true})
++				pipeToCollect = append(pipeToCollect, pipeCollector{b.Done, b.Buffer, t.Limit, t.Name, true, nil})
+ 			} else {
+ 				f, err := c.Environment.Open(t.Name, os.O_CREATE|os.O_WRONLY, 0777)
+ 				if err != nil {
+@@ -195,7 +197,7 @@ func prepareCmdFd(c *Cmd, count int, newFileStore NewStoreFile) (f []*os.File, p
+ 				}
+ 
+ 				files[j] = f
+-				pipeToCollect = append(pipeToCollect, pipeCollector{closedChan, buffer, t.Limit, t.Name, false})
++				pipeToCollect = append(pipeToCollect, pipeCollector{closedChan, buffer, t.Limit, t.Name, false, nil})
+ 			}
+ 
+ 		case *FileWriter:
+@@ -213,7 +215,7 @@ func prepareCmdFd(c *Cmd, count int, newFileStore NewStoreFile) (f []*os.File, p
+ }
+ 
+ // prepareFd returns fds, pipeToCollect fileToClose, error
+-func prepareFds(r *Group, newStoreFile NewStoreFile) (f [][]*os.File, p [][]pipeCollector, err error) {
++func prepareFds(ctx context.Context, r *Group, newStoreFile NewStoreFile, finished []chan struct{}) (f [][]*os.File, p [][]pipeCollector, err error) {
+ 	// prepare fd count
+ 	fdCount, err := countFd(r)
+ 	if err != nil {
+@@ -243,7 +245,13 @@ func prepareFds(r *Group, newStoreFile NewStoreFile) (f [][]*os.File, p [][]pipe
+ 
+ 	// prepare pipes
+ 	for _, p := range r.Pipes {
+-		out, in, pc, err := pipe(p, newStoreFile)
++		var out, in *os.File
++		var pc *pipeCollector
++		if finished != nil {
++			out, in, pc, err = boundedPipe(ctx, p.Limit, finished[p.In.Index])
++		} else {
++			out, in, pc, err = pipe(p, newStoreFile)
++		}
+ 		if err != nil {
+ 			return nil, nil, err
+ 		}
+@@ -278,6 +286,38 @@ func countFd(r *Group) ([]int, error) {
+ 	return fdCount, nil
+ }
+ 
++func boundedPipe(ctx context.Context, limit Size, sourceDone <-chan struct{}) (out, in *os.File, pc *pipeCollector, err error) {
++	reader, writer, peerReader, peerWriter, err := pipe2()
++	if err != nil {
++		return nil, nil, nil, err
++	}
++	done := make(chan struct{})
++	overflow := &pipeOverflow{}
++	go func() {
++		defer close(done)
++		defer reader.Close()
++		defer peerWriter.Close()
++		remaining := &io.LimitedReader{R: reader, N: int64(limit)}
++		if _, err := io.Copy(peerWriter, remaining); err != nil {
++			// The peer can exit first. Keep counting the source until EOF or its limit.
++			io.Copy(io.Discard, remaining)
++		}
++		if remaining.N == 0 {
++			var extra [1]byte
++			if n, _ := reader.Read(extra[:]); n != 0 {
++				overflow.at = time.Now()
++				return
++			}
++		}
++		// Record the source exit before the peer can react to EOF.
++		select {
++		case <-sourceDone:
++		case <-ctx.Done():
++		}
++	}()
++	return peerReader, writer, &pipeCollector{done: done, overflow: overflow}, nil
++}
++
+ func pipe(p Pipe, newStoreFile NewStoreFile) (out *os.File, in *os.File, pc *pipeCollector, err error) {
+ 	if p.Proxy {
+ 		buffer, err := newStoreFile()
+diff --git a/envexec/group.go b/envexec/group.go
+index d695364..3f2ef06 100644
+--- a/envexec/group.go
++++ b/envexec/group.go
+@@ -2,6 +2,7 @@ package envexec
+ 
+ import (
+ 	"context"
++	"time"
+ 
+ 	"golang.org/x/sync/errgroup"
+ )
+@@ -18,6 +19,9 @@ type Group struct {
+ 
+ 	// NewStoreFile defines interface to create stored file
+ 	NewStoreFile NewStoreFile
++
++	// InteractionLimit enables a shared wall-clock deadline and bounded relay pipes.
++	InteractionLimit time.Duration
+ }
+ 
+ // PipeIndex defines the index of cmd and the fd of the that cmd
+@@ -44,8 +48,18 @@ type Pipe struct {
+ 
+ // Run starts the cmd and returns exec results
+ func (r *Group) Run(ctx context.Context) ([]Result, error) {
+-	// prepare files
+-	fds, pipeToCollect, err := prepareFds(r, r.NewStoreFile)
++	var finished []chan struct{}
++	if r.InteractionLimit > 0 {
++		var cancel context.CancelFunc
++		ctx, cancel = context.WithTimeout(ctx, r.InteractionLimit)
++		defer cancel()
++		finished = make([]chan struct{}, len(r.Cmd))
++		for i := range finished {
++			finished[i] = make(chan struct{})
++		}
++	}
++	startedAt := time.Now()
++	fds, pipeToCollect, err := prepareFds(ctx, r, r.NewStoreFile, finished)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -56,8 +70,33 @@ func (r *Group) Run(ctx context.Context) ([]Result, error) {
+ 	for i, c := range r.Cmd {
+ 		i, c := i, c
+ 		g.Go(func() error {
+-			r, err := runSingle(ctx, c, fds[i], pipeToCollect[i], r.NewStoreFile)
+-			result[i] = r
++			var completedAt time.Duration
++			var timedOut bool
++			var onExit func()
++			if finished != nil {
++				onExit = func() {
++					completedAt = time.Since(startedAt) + 1
++					timedOut = ctx.Err() == context.DeadlineExceeded
++					close(finished[i])
++				}
++			}
++			res, err := runSingle(ctx, c, fds[i], pipeToCollect[i], r.NewStoreFile, onExit)
++			if finished != nil {
++				res.CompletedAt = completedAt
++				res.InteractionTimedOut = timedOut
++				for _, pipe := range pipeToCollect[i] {
++					if pipe.overflow != nil {
++						<-pipe.done
++						if !pipe.overflow.at.IsZero() {
++							at := pipe.overflow.at.Sub(startedAt) + 1
++							if res.PipeOverflowAt == 0 || at < res.PipeOverflowAt {
++								res.PipeOverflowAt = at
++							}
++						}
++					}
++				}
++			}
++			result[i] = res
+ 			if err != nil {
+ 				result[i].Status = StatusInternalError
+ 				result[i].Error = err.Error()
+diff --git a/envexec/run_single.go b/envexec/run_single.go
+index 0125e15..7e83e65 100644
+--- a/envexec/run_single.go
++++ b/envexec/run_single.go
+@@ -8,8 +8,14 @@ import (
+ )
+ 
+ // runSingle runs Cmd inside the given environment and cgroup
+-func runSingle(pc context.Context, c *Cmd, fds []*os.File, ptc []pipeCollector, newStoreFile NewStoreFile) (result Result, err error) {
++func runSingle(pc context.Context, c *Cmd, fds []*os.File, ptc []pipeCollector, newStoreFile NewStoreFile, onExit func()) (result Result, err error) {
+ 	m := c.Environment
++	defer func() {
++		if onExit != nil {
++			onExit()
++		}
++	}()
++
+ 	// copyin
+ 	if fe, err := runSingleCopyIn(m, c.CopyIn); err != nil {
+ 		result.Status = StatusFileError
+@@ -29,6 +35,10 @@ func runSingle(pc context.Context, c *Cmd, fds []*os.File, ptc []pipeCollector,
+ 
+ 	// run cmd and wait for result
+ 	rt := runSingleWait(pc, m, c, fds)
++	if onExit != nil {
++		onExit()
++		onExit = nil
++	}
+ 
+ 	// collect result
+ 	files, fe, err := copyOutAndCollect(m, c, ptc, newStoreFile)
+diff --git a/envexec/single.go b/envexec/single.go
+index 98b7fb6..4d8e247 100644
+--- a/envexec/single.go
++++ b/envexec/single.go
+@@ -22,7 +22,7 @@ func (s *Single) Run(ctx context.Context) (result Result, err error) {
+ 		return result, err
+ 	}
+ 
+-	result, err = runSingle(ctx, s.Cmd, fd, pipeToCollect, s.NewStoreFile)
++	result, err = runSingle(ctx, s.Cmd, fd, pipeToCollect, s.NewStoreFile, nil)
+ 	if err != nil {
+ 		result.Status = StatusInternalError
+ 		result.Error = err.Error()
+diff --git a/worker/model.go b/worker/model.go
+index 4669e58..e87937e 100644
+--- a/worker/model.go
++++ b/worker/model.go
+@@ -45,22 +45,26 @@ type Cmd struct {
+ 
+ // Request defines single worker request
+ type Request struct {
+-	RequestID   string
+-	Cmd         []Cmd
+-	PipeMapping []PipeMap
++	RequestID        string
++	Cmd              []Cmd
++	PipeMapping      []PipeMap
++	InteractionLimit time.Duration
+ }
+ 
+ // Result defines single command response
+ type Result struct {
+-	Status     envexec.Status
+-	ExitStatus int
+-	Error      string
+-	Time       time.Duration
+-	RunTime    time.Duration
+-	Memory     envexec.Size
+-	Files      map[string]*os.File
+-	FileIDs    map[string]string
+-	FileError  []envexec.FileError
++	Status              envexec.Status
++	ExitStatus          int
++	Error               string
++	Time                time.Duration
++	RunTime             time.Duration
++	CompletedAt         time.Duration
++	PipeOverflowAt      time.Duration
++	InteractionTimedOut bool
++	Memory              envexec.Size
++	Files               map[string]*os.File
++	FileIDs             map[string]string
++	FileError           []envexec.FileError
+ }
+ 
+ // Response defines worker response for single request
+diff --git a/worker/worker.go b/worker/worker.go
+index 2647e0b..1bb611b 100644
+--- a/worker/worker.go
++++ b/worker/worker.go
+@@ -170,7 +170,7 @@ func (w *worker) workDoCmd(ctx context.Context, req *Request) Response {
+ 	if len(req.Cmd) == 1 {
+ 		rt = w.workDoSingle(ctx, req.Cmd[0])
+ 	} else {
+-		rt = w.workDoGroup(ctx, req.Cmd, req.PipeMapping)
++		rt = w.workDoGroup(ctx, req.Cmd, req.PipeMapping, req.InteractionLimit)
+ 	}
+ 	rt.RequestID = req.RequestID
+ 	if w.execObserver != nil {
+@@ -210,7 +210,7 @@ func (w *worker) workDoSingle(ctx context.Context, rc Cmd) (rt Response) {
+ 	return
+ }
+ 
+-func (w *worker) workDoGroup(ctx context.Context, rc []Cmd, pm []PipeMap) (rt Response) {
++func (w *worker) workDoGroup(ctx context.Context, rc []Cmd, pm []PipeMap, interactionLimit time.Duration) (rt Response) {
+ 	var rts []Result
+ 	cs := make([]*envexec.Cmd, 0, len(rc))
+ 	pipeFileNames := preparePipeNames(pm, len(rc))
+@@ -238,9 +238,10 @@ func (w *worker) workDoGroup(ctx context.Context, rc []Cmd, pm []PipeMap) (rt Re
+ 		cs[i].Environment = env
+ 	}
+ 	g := envexec.Group{
+-		Cmd:          cs,
+-		Pipes:        pm,
+-		NewStoreFile: w.fs.New,
++		Cmd:              cs,
++		Pipes:            pm,
++		InteractionLimit: interactionLimit,
++		NewStoreFile:     w.fs.New,
+ 	}
+ 	results, err := g.Run(ctx)
+ 	if err != nil {
+@@ -262,6 +263,9 @@ func (w *worker) convertResult(result envexec.Result, cmd Cmd) (res Result) {
+ 	res.Error = result.Error
+ 	res.Time = result.Time
+ 	res.RunTime = result.RunTime
++	res.CompletedAt = result.CompletedAt
++	res.PipeOverflowAt = result.PipeOverflowAt
++	res.InteractionTimedOut = result.InteractionTimedOut
+ 	res.Memory = result.Memory
+ 	res.FileError = result.FileError
+ 	res.Files = make(map[string]*os.File)

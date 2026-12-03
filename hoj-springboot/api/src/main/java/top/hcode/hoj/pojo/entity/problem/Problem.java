@@ -41,8 +41,14 @@ public class Problem implements Serializable {
     @ApiModelProperty(value = "0为ACM,1为OI")
     private Integer type;
 
-    @ApiModelProperty(value = "default,spj,interactive")
+    @ApiModelProperty(value = "default,spj,interactive,multi-pass")
     private String judgeMode;
+
+    @ApiModelProperty(value = "multi-pass通信题最大运行轮数(2-16)，默认2")
+    private Integer maxPasses;
+
+    @ApiModelProperty(value = "multi-pass通信题是否启用轮内交互，默认false")
+    private Boolean isMultiPassInteractive;
 
     @ApiModelProperty(value = "default,subtask_lowest,subtask_average")
     private String judgeCaseMode;

@@ -363,7 +363,8 @@ public class Constants {
     public enum JudgeMode {
         DEFAULT("default"),
         SPJ("spj"),
-        INTERACTIVE("interactive");
+        INTERACTIVE("interactive"),
+        MULTI_PASS("multi-pass");
 
         private final String mode;
 
@@ -434,7 +435,12 @@ public class Constants {
         /**
          * 编译交互程序
          */
-        COMPILE_INTERACTIVE("/compile-interactive");
+        COMPILE_INTERACTIVE("/compile-interactive"),
+
+        /**
+         * 编译Multi-Pass通信题校验程序
+         */
+        COMPILE_MULTI_PASS("/compile-multi-pass");
 
         private final String path;
 

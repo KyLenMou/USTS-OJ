@@ -75,6 +75,7 @@ public class Dispatcher {
                 break;
             case COMPILE_SPJ:
             case COMPILE_INTERACTIVE:
+            case COMPILE_MULTI_PASS:
                 return compile((CompileDTO) data, taskType.getPath());
             default:
                 throw new IllegalArgumentException("判题机不支持此调用类型");

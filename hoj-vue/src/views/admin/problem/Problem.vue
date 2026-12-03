@@ -773,7 +773,7 @@
                   <el-radio :label="false">
                     {{  $t('m.Standard_IO')}}
                   </el-radio>
-                  <el-radio :label="true">
+                  <el-radio :label="true" :disabled="problem.judgeMode == 'multi-pass'">
                     {{  $t('m.File_IO')}}
                   </el-radio>
                 </el-radio-group>
@@ -806,6 +806,7 @@
               <p>1. {{ $t('m.General_Judge_Mode_Tips') }}</p>
               <p>2. {{ $t('m.Special_Judge_Mode_Tips') }}</p>
               <p>3. {{ $t('m.Interactive_Judge_Mode_Tips') }}</p>
+              <p>4. {{ $t('m.Multi_Pass_Judge_Mode_Tips') }}</p>
               <i
                   slot="reference"
                   class="el-icon-question"
@@ -826,20 +827,49 @@
                 <el-radio label="interactive">{{
                     $t('m.Interactive_Judge')
                   }}</el-radio>
+                <el-radio label="multi-pass">{{
+                    $t('m.Multi_Pass_Judge')
+                  }}</el-radio>
               </el-radio-group>
             </el-col>
+          </el-form-item>
+          <el-form-item
+              v-if="problem.judgeMode == 'multi-pass'"
+              :label="$t('m.Multi_Pass_Max_Passes')"
+          >
+            <el-input-number
+                v-model="problem.maxPasses"
+                :min="2"
+                :max="16"
+                :step="1"
+                size="small"
+            ></el-input-number>
+          </el-form-item>
+          <el-form-item
+              v-if="problem.judgeMode == 'multi-pass'"
+              :label="$t('m.Multi_Pass_Interactive')"
+          >
+            <el-switch
+                v-model="problem.isMultiPassInteractive"
+                :active-text="$t('m.Yes')"
+                :inactive-text="$t('m.No')"
+            ></el-switch>
           </el-form-item>
           <el-form-item v-if="problem.judgeMode != 'default'">
             <Accordion :title="
                 problem.judgeMode == 'spj'
                   ? $t('m.Special_Judge_Code')
-                  : $t('m.Interactive_Judge_Code')
+                  : problem.judgeMode == 'multi-pass'
+                    ? $t('m.Multi_Pass_Judge_Code')
+                    : $t('m.Interactive_Judge_Code')
               ">
               <template slot="header">
                 <span style="margin-right:5px;">{{
                     problem.judgeMode == 'spj'
                         ? $t('m.SPJ_Language')
-                        : $t('m.Interactive_Language')
+                        : problem.judgeMode == 'multi-pass'
+                          ? $t('m.Multi_Pass_Language')
+                          : $t('m.Interactive_Language')
                   }}：</span>
                 <el-radio-group v-model="problem.spjLanguage">
                   <el-tooltip
@@ -910,6 +940,12 @@ import { mapGetters } from "vuex";
 import api from "@/common/api";
 import myMessage from "@/common/message";
 import { PROBLEM_LEVEL, JUDGE_CASE_MODE } from "@/common/constants";
+import {
+  normalizeExtraFile as normalizeExtraFileMap,
+  createSpjCompileSnapshot,
+  isSpjCompileSnapshotMatched,
+  hasSpjConfigChanged,
+} from "@/common/spjUtils";
 const Editor = () => import("@/components/admin/Editor.vue");
 const Accordion = () => import("@/components/admin/Accordion.vue");
 const AddExtraFile = () => import("@/components/admin/AddExtraFile.vue");
@@ -983,6 +1019,8 @@ export default {
         isRemoveEndBlank:true,
         openCaseResult: true,
         judgeMode: "default",
+        maxPasses: 2,
+        isMultiPassInteractive: false,
         judgeCaseMode: "default",
         userExtraFile: "",
         judgeExtraFile: "",
@@ -1019,11 +1057,14 @@ export default {
       spjRecord: {
         spjCode: "",
         spjLanguage: "",
+        judgeExtraFile: "",
       },
+      spjCompiledRecord: null,
       addUserExtraFile: false,
       addJudgeExtraFile: false,
       userExtraFile: null,
       judgeExtraFile: null,
+      judgeModeRecord: "default",
       judgeCaseModeRecord: "default",
       sampleIndex: 1,
     };
@@ -1088,6 +1129,8 @@ export default {
         isRemoveEndBlank:true,
         openCaseResult: true,
         judgeMode: "default",
+        maxPasses: 2,
+        isMultiPassInteractive: false,
         judgeCaseMode: "default",
         userExtraFile: null,
         judgeExtraFile: null,
@@ -1171,15 +1214,44 @@ export default {
 
     "problem.spjLanguage"(newVal) {
       if (this.allSpjLanguage.length && this.problem.judgeMode != "default") {
-        this.spjMode = this.allSpjLanguage.find((item) => {
+        let matched = this.allSpjLanguage.find((item) => {
           return item.name == this.problem.spjLanguage && item.isSpj == true;
-        })["contentType"];
+        });
+        if (matched) {
+          this.spjMode = matched["contentType"];
+        }
       }
+      this.syncSpjCompileState();
+    },
+    "problem.judgeMode"() {
+      this.syncSpjCompileState();
+    },
+    "problem.spjCode"() {
+      this.syncSpjCompileState();
+    },
+    judgeExtraFile: {
+      handler() {
+        this.syncSpjCompileState();
+      },
+      deep: true,
     },
   },
   methods: {
     init() {
       this.sampleIndex = 1;
+      this.addUserExtraFile = false;
+      this.addJudgeExtraFile = false;
+      this.userExtraFile = null;
+      this.judgeExtraFile = null;
+      this.loadingCompile = false;
+      this.spjCompiledRecord = null;
+      const spjRecord = {
+        spjCode: "",
+        spjLanguage: "",
+        judgeExtraFile: "",
+      };
+      this.spjRecord = spjRecord;
+      this.judgeModeRecord = "default";
       if (this.mode === "edit") {
         this.pid = this.$route.params.problemId;
         this.backPath = this.$route.query.back;
@@ -1189,6 +1261,9 @@ export default {
           "admin-edit-contest-problem": "admin_getContestProblem",
         }[this.routeName];
         api[funcName](this.pid).then((problemRes) => {
+          if (this.spjRecord !== spjRecord) {
+            return;
+          }
           let data = problemRes.data.data;
           data.spjCompileOk = false;
           data.uploadTestcaseDir = "";
@@ -1199,6 +1274,13 @@ export default {
           data.spjLanguage = data.spjLanguage || "C";
           this.spjRecord.spjLanguage = data.spjLanguage;
           this.spjRecord.spjCode = data.spjCode;
+          if (!data.maxPasses) {
+            data.maxPasses = 2;
+          }
+          if (data.isMultiPassInteractive === undefined || data.isMultiPassInteractive === null) {
+            data.isMultiPassInteractive = false;
+          }
+          this.judgeModeRecord = data.judgeMode || "default";
           this.judgeCaseModeRecord = data.judgeCaseModeRecord;
           this.problem = data;
           this.problem["examples"] = utils.stringToExamples(data.examples);
@@ -1213,6 +1295,9 @@ export default {
           if (this.problem.judgeExtraFile) {
             this.addJudgeExtraFile = true;
             this.judgeExtraFile = JSON.parse(this.problem.judgeExtraFile);
+            this.spjRecord.judgeExtraFile = this.normalizeExtraFile(
+              this.judgeExtraFile
+            );
           }
           api
               .admin_getProblemCases(this.pid, this.problem.isUploadCase)
@@ -1284,6 +1369,16 @@ export default {
       } else if (mode == "interactive") {
         modeName = "Interactive_Judge";
         modeTips = "Interactive_Judge_Mode_Tips";
+      } else if (mode == "multi-pass") {
+        modeName = "Multi_Pass_Judge";
+        modeTips = "Multi_Pass_Judge_Mode_Tips";
+        if (!this.problem.maxPasses || this.problem.maxPasses < 2) {
+          this.problem.maxPasses = 2;
+        }
+        if (this.problem.isFileIO) {
+          this.problem.isFileIO = false;
+          myMessage.warning(this.$i18n.t("m.Multi_Pass_File_IO_Conflict"));
+        }
       }
       const h = this.$createElement;
       this.$msgbox({
@@ -1360,11 +1455,25 @@ export default {
       );
     },
 
+    normalizeExtraFile(extraFile) {
+      return normalizeExtraFileMap(extraFile);
+    },
+
+    syncSpjCompileState() {
+      this.problem.spjCompileOk = isSpjCompileSnapshotMatched(
+        this.spjCompiledRecord,
+        this.problem,
+        this.judgeExtraFile
+      );
+      return this.problem.spjCompileOk;
+    },
+
     deleteFile(type, name) {
       if (type == "user") {
         this.$delete(this.userExtraFile, name);
       } else {
         this.$delete(this.judgeExtraFile, name);
+        this.syncSpjCompileState();
       }
     },
 
@@ -1379,12 +1488,13 @@ export default {
         this.userExtraFile[name] = content;
       } else {
         if (oldname && oldname != name) {
-          this.$delete(this.judgeExtraFile, name);
+          this.$delete(this.judgeExtraFile, oldname);
         }
         if (!this.judgeExtraFile) {
           this.judgeExtraFile = {};
         }
         this.judgeExtraFile[name] = content;
+        this.syncSpjCompileState();
       }
     },
 
@@ -1483,26 +1593,44 @@ export default {
     },
 
     compileSPJ() {
+      const spjRecord = this.spjRecord;
+      const compiledSnapshot = createSpjCompileSnapshot(
+        this.problem,
+        this.judgeExtraFile
+      );
       let data = {
         pid: this.problem.id,
-        code: this.problem.spjCode,
-        language: this.problem.spjLanguage,
-        extraFiles: this.judgeExtraFile,
+        code: compiledSnapshot.spjCode,
+        language: compiledSnapshot.spjLanguage,
+        extraFiles: this.judgeExtraFile
+          ? Object.assign({}, this.judgeExtraFile)
+          : this.judgeExtraFile,
       };
       this.loadingCompile = true;
       let apiMethodName = "compileSPJ";
       if (this.problem.judgeMode == "interactive") {
         apiMethodName = "compileInteractive";
+      } else if (this.problem.judgeMode == "multi-pass") {
+        apiMethodName = "compileMultiPass";
       }
       api[apiMethodName](data).then(
           (res) => {
+            if (this.spjRecord !== spjRecord) {
+              return;
+            }
             this.loadingCompile = false;
-            this.problem.spjCompileOk = true;
-            this.error.spj = "";
+            this.spjCompiledRecord = compiledSnapshot;
+            if (this.syncSpjCompileState()) {
+              this.error.spj = "";
+            }
             myMessage.success(this.$i18n.t("m.Compiled_Successfully"));
           },
           (err) => {
+            if (this.spjRecord !== spjRecord) {
+              return;
+            }
             this.loadingCompile = false;
+            this.spjCompiledRecord = null;
             this.problem.spjCompileOk = false;
             const h = this.$createElement;
             this.$msgbox({
@@ -1725,9 +1853,18 @@ export default {
       //   myMessage.error(this.error.tags);
       //   return;
       // }
-      let isChangeModeCode =
-          this.spjRecord.spjLanguage != this.problem.spjLanguage ||
-          this.spjRecord.spjCode != this.problem.spjCode;
+      if (this.problem.judgeMode == "multi-pass" && this.problem.isFileIO) {
+        this.problem.isFileIO = false;
+        myMessage.warning(this.$i18n.t("m.Multi_Pass_File_IO_Conflict"));
+      }
+      this.error.spj = "";
+      let isChangeModeCode = hasSpjConfigChanged(
+          this.spjRecord,
+          this.judgeModeRecord,
+          this.problem,
+          this.judgeExtraFile
+      );
+      let isCompiledOk = this.syncSpjCompileState();
       if (!this.problem.isRemote) {
         if (this.problem.judgeMode != "default") {
           if (!this.problem.spjCode) {
@@ -1735,8 +1872,7 @@ export default {
                 this.$i18n.t("m.Spj_Or_Interactive_Code") +
                 " " +
                 this.$i18n.t("m.is_required");
-            myMessage.error(this.error.spj);
-          } else if (!this.problem.spjCompileOk && isChangeModeCode) {
+          } else if (isChangeModeCode && !isCompiledOk) {
             this.error.spj = this.$i18n.t(
                 "m.Spj_Or_Interactive_Code_not_Compile_Success"
             );
@@ -1821,17 +1957,9 @@ export default {
       }
       let problemDto = {}; // 上传给后台的数据
       if (!this.problem.isRemote) {
-        if (this.problem.judgeMode != "default") {
-          if (isChangeModeCode) {
-            problemDto["changeModeCode"] = true;
-          }
-        } else {
-          // 原本是spj或交互，但现在关闭了
-          if (!this.spjRecord.spjCode) {
-            problemDto["changeModeCode"] = true;
-            this.problem.spjCode = null;
-            this.problem.spjLanguage = null;
-          }
+        if (this.problem.judgeMode == "default") {
+          this.problem.spjCode = null;
+          this.problem.spjLanguage = null;
         }
 
         if (this.userExtraFile && Object.keys(this.userExtraFile).length != 0) {

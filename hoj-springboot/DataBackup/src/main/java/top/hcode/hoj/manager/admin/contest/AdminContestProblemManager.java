@@ -210,6 +210,8 @@ public class AdminContestProblemManager {
         }
         // 设置为比赛题目
         problemDto.getProblem().setAuth(3);
+        problemValidator.syncAndValidateJudgeMode(problemDto);
+        problemValidator.validateProblem(problemDto.getProblem());
         problemValidator.validateAuthor(problemDto.getProblem(), null);
         boolean isOk = problemEntityService.adminAddProblem(problemDto);
         if (isOk) { // 添加成功
@@ -247,6 +249,8 @@ public class AdminContestProblemManager {
         // 记录修改题目的用户
         problemDto.getProblem().setModifiedUser(userRolesVo.getUsername());
 
+        problemValidator.syncAndValidateJudgeMode(problemDto);
+        problemValidator.validateProblemUpdate(problemDto.getProblem());
         problemValidator.validateAuthor(problemDto.getProblem(), original);
         boolean isOk = problemEntityService.adminUpdateProblem(problemDto);
         if (!isOk) {

@@ -20,4 +20,6 @@ public interface JudgeService {
 
     public Boolean compileInteractive(String code, Long pid, String interactiveLanguage, HashMap<String, String> extraFiles) throws SystemError;
 
+    public Boolean compileMultiPass(String code, Long pid, String multiPassLanguage, HashMap<String, String> extraFiles) throws SystemError;
+
 }

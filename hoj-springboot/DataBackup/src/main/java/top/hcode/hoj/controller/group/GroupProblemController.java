@@ -85,6 +85,12 @@ public class GroupProblemController {
         return groupProblemService.compileInteractive(compileDTO, gid);
     }
 
+    @PostMapping("/compile-multi-pass")
+    public CommonResult<Void> compileMultiPass(@RequestBody CompileDTO compileDTO,
+                                               @RequestParam("gid") Long gid) {
+        return groupProblemService.compileMultiPass(compileDTO, gid);
+    }
+
     @PutMapping("/change-problem-auth")
     public CommonResult<Void> changeProblemAuth(@RequestParam(value = "pid", required = true) Long pid,
                                                 @RequestParam(value = "auth", required = true) Integer auth) {

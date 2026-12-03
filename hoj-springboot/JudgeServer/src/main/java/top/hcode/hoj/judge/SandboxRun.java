@@ -80,6 +80,49 @@ public class SandboxRun {
 
     private static final int STDIO_SIZE_MB = 32;
 
+    public static final String MP_WRAPPER_SCRIPT =
+            "#!/bin/sh\n" +
+            "mkdir -p /w/feedback\n" +
+            "if [ -f /w/feedback_in.tar ]; then\n" +
+            "    tar -xf /w/feedback_in.tar -C /w/feedback\n" +
+            "fi\n" +
+            "rm -f /w/feedback/nextpass.in\n" +
+            "\"$1\" \"$2\" \"$3\" /w/feedback/ < \"$4\"\n" +
+            "rc=$?\n" +
+            "if [ -f /w/feedback/nextpass.in ]; then\n" +
+            "    mv /w/feedback/nextpass.in /w/nextpass.in\n" +
+            "fi\n" +
+            "if [ -f /w/feedback/judgemessage.txt ]; then\n" +
+            "    cp /w/feedback/judgemessage.txt /w/judgemessage.txt\n" +
+            "fi\n" +
+            "if [ -f /w/feedback/teammessage.txt ]; then\n" +
+            "    cp /w/feedback/teammessage.txt /w/teammessage.txt\n" +
+            "fi\n" +
+            "tar -cf /w/feedback_out.tar -C /w/feedback .\n" +
+            "exit $rc\n";
+
+    public static final String MP_INTERACTIVE_WRAPPER_SCRIPT =
+            "#!/bin/sh\n" +
+            "mkdir -p /w/feedback\n" +
+            "if [ -f /w/feedback_in.tar ]; then\n" +
+            "    tar -xf /w/feedback_in.tar -C /w/feedback >/dev/null\n" +
+            "fi\n" +
+            "rm -f /w/feedback/nextpass.in\n" +
+            "\"$1\" \"$2\" \"$3\" /w/feedback/\n" +
+            "rc=$?\n" +
+            "exec 1>/dev/null 0</dev/null\n" +
+            "if [ -f /w/feedback/nextpass.in ]; then\n" +
+            "    mv /w/feedback/nextpass.in /w/nextpass.in\n" +
+            "fi\n" +
+            "if [ -f /w/feedback/judgemessage.txt ]; then\n" +
+            "    cp /w/feedback/judgemessage.txt /w/judgemessage.txt\n" +
+            "fi\n" +
+            "if [ -f /w/feedback/teammessage.txt ]; then\n" +
+            "    cp /w/feedback/teammessage.txt /w/teammessage.txt\n" +
+            "fi\n" +
+            "tar -cf /w/feedback_out.tar -C /w/feedback . >/dev/null\n" +
+            "exit $rc\n";
+
     private SandboxRun() {
 
     }
@@ -173,6 +216,22 @@ public class SandboxRun {
             }
         }
 
+    }
+
+    public static void delFileSafe(String fileId) {
+        if (StringUtils.isEmpty(fileId)) {
+            return;
+        }
+        try {
+            restTemplate.delete(SANDBOX_BASE_URL + "/file/{0}", fileId);
+        } catch (RestClientResponseException ex) {
+            if (ex.getRawStatusCode() != 404 && ex.getRawStatusCode() != 200) {
+                log.warn("安全沙箱删除缓存文件[{}]异常，HTTP状态码: {}, 响应: {}",
+                        fileId, ex.getRawStatusCode(), ex.getResponseBodyAsString());
+            }
+        } catch (Exception ex) {
+            log.warn("安全沙箱删除缓存文件[{}]发生异常: {}", fileId, ex.getMessage());
+        }
     }
 
     /**
@@ -671,6 +730,294 @@ public class SandboxRun {
         userRes.set("status", RESULT_MAP_STATUS.get(userRes.getStr("status")));
         interactiveRes.set("originalStatus", interactiveRes.getStr("status"));
         interactiveRes.set("status", RESULT_MAP_STATUS.get(interactiveRes.getStr("status")));
+        return result;
+    }
+
+    /**
+     * Multi-Pass 单轮选手程序运行
+     */
+    public static JSONArray multiPassUserRun(List<String> args,
+                                             List<String> envs,
+                                             String testCaseInputPath,
+                                             String nextPassInFileId,
+                                             Long testTime,
+                                             Long maxMemory,
+                                             Long maxOutputSize,
+                                             Integer maxStack,
+                                             String exeName,
+                                             String userFileId,
+                                             String userFileContent) throws SystemError {
+        long effectiveMaxOutputSize = Math.max(maxOutputSize != null ? maxOutputSize : 0L, 64 * 1024 * 1024L);
+
+        JSONObject cmd = new JSONObject();
+        cmd.set("args", args);
+        cmd.set("env", envs);
+
+        JSONArray files = new JSONArray();
+        JSONObject stdinFile = new JSONObject();
+        if (StringUtils.isEmpty(nextPassInFileId)) {
+            stdinFile.set("src", testCaseInputPath);
+        } else {
+            stdinFile.set("fileId", nextPassInFileId);
+        }
+        JSONObject stdout = new JSONObject();
+        stdout.set("name", "stdout");
+        stdout.set("max", effectiveMaxOutputSize);
+
+        JSONObject stderr = new JSONObject();
+        stderr.set("name", "stderr");
+        stderr.set("max", 16 * 1024 * 1024);
+
+        files.put(stdinFile);
+        files.put(stdout);
+        files.put(stderr);
+        cmd.set("files", files);
+
+        cmd.set("cpuLimit", testTime * 1_000_000L);
+        cmd.set("clockLimit", testTime * 1_000_000L * 3);
+        cmd.set("memoryLimit", (maxMemory + 100) * 1024 * 1024L);
+        cmd.set("stackLimit", maxStack * 1024 * 1024L);
+        cmd.set("procLimit", maxProcessNumber);
+
+        JSONObject exeFile = new JSONObject();
+        if (!StringUtils.isEmpty(userFileId)) {
+            exeFile.set("fileId", userFileId);
+        } else {
+            exeFile.set("content", userFileContent);
+        }
+        JSONObject copyIn = new JSONObject();
+        copyIn.set(exeName, exeFile);
+        cmd.set("copyIn", copyIn);
+
+        cmd.set("copyOut", new JSONArray().put("stderr"));
+        cmd.set("copyOutCached", new JSONArray().put("stdout"));
+        cmd.set("copyOutMax", effectiveMaxOutputSize);
+
+        JSONObject param = new JSONObject();
+        param.set("cmd", new JSONArray().put(cmd));
+
+        JSONArray result = instance.run("/run", param);
+        JSONObject userRes = (JSONObject) result.get(0);
+        userRes.set("originalStatus", userRes.getStr("status"));
+        userRes.set("status", RESULT_MAP_STATUS.get(userRes.getStr("status")));
+        return result;
+    }
+
+    /**
+     * Multi-Pass 单轮 ICPC / DOMjudge Output Validator 运行
+     */
+    public static JSONArray multiPassValidatorRun(List<String> validatorEnvs,
+                                                  String validatorExeSrc,
+                                                  String validatorExeName,
+                                                  String testCaseInputPath,
+                                                  String nextPassInFileId,
+                                                  String testCaseOutputPath,
+                                                  String userOutFileId,
+                                                  String feedbackTarFileId) throws SystemError {
+        JSONObject cmd = new JSONObject();
+        cmd.set("args", Arrays.asList(
+                "/bin/sh",
+                "/w/mp_wrapper.sh",
+                "/w/" + validatorExeName,
+                "/w/pass.in",
+                "/w/case.ans",
+                "/w/user.out"
+        ));
+        cmd.set("env", validatorEnvs);
+
+        JSONArray files = new JSONArray();
+        JSONObject stdinEmpty = new JSONObject();
+        stdinEmpty.set("content", "");
+        JSONObject stdout = new JSONObject();
+        stdout.set("name", "stdout");
+        stdout.set("max", 65536);
+        JSONObject stderr = new JSONObject();
+        stderr.set("name", "stderr");
+        stderr.set("max", 65536);
+        files.put(stdinEmpty);
+        files.put(stdout);
+        files.put(stderr);
+        cmd.set("files", files);
+
+        cmd.set("cpuLimit", TIME_LIMIT_MS * 1_000_000L);
+        cmd.set("clockLimit", TIME_LIMIT_MS * 1_000_000L * 3);
+        cmd.set("memoryLimit", MEMORY_LIMIT_MB * 1024 * 1024L);
+        cmd.set("stackLimit", STACK_LIMIT_MB * 1024 * 1024L);
+        cmd.set("procLimit", maxProcessNumber);
+
+        JSONObject copyIn = new JSONObject();
+        copyIn.set("mp_wrapper.sh", new JSONObject().set("content", MP_WRAPPER_SCRIPT));
+        copyIn.set(validatorExeName, new JSONObject().set("src", validatorExeSrc));
+
+        JSONObject passIn = new JSONObject();
+        if (StringUtils.isEmpty(nextPassInFileId)) {
+            passIn.set("src", testCaseInputPath);
+        } else {
+            passIn.set("fileId", nextPassInFileId);
+        }
+        copyIn.set("pass.in", passIn);
+        copyIn.set("case.ans", new JSONObject().set("src", testCaseOutputPath));
+
+        JSONObject userOut = new JSONObject();
+        if (!StringUtils.isEmpty(userOutFileId)) {
+            userOut.set("fileId", userOutFileId);
+        } else {
+            userOut.set("content", "");
+        }
+        copyIn.set("user.out", userOut);
+
+        if (!StringUtils.isEmpty(feedbackTarFileId)) {
+            copyIn.set("feedback_in.tar", new JSONObject().set("fileId", feedbackTarFileId));
+        }
+        cmd.set("copyIn", copyIn);
+
+        cmd.set("copyOut", new JSONArray().put("stdout").put("stderr").put("judgemessage.txt?").put("teammessage.txt?"));
+        cmd.set("copyOutCached", new JSONArray().put("nextpass.in?").put("feedback_out.tar?"));
+        cmd.set("copyOutMax", 64 * 1024 * 1024L);
+
+        JSONObject param = new JSONObject();
+        param.set("cmd", new JSONArray().put(cmd));
+
+        JSONArray result = instance.run("/run", param);
+        JSONObject valRes = (JSONObject) result.get(0);
+        valRes.set("originalStatus", valRes.getStr("status"));
+        valRes.set("status", RESULT_MAP_STATUS.get(valRes.getStr("status")));
+        return result;
+    }
+
+    /**
+     * Multi-Pass + Interactive 单轮双向管道交互运行
+     * 返回长度为 2 的 JSONArray：[0] 为选手程序结果，[1] 为 Output Validator 结果
+     */
+    public static JSONArray multiPassInteractiveRun(List<String> userArgs,
+                                                    List<String> userEnvs,
+                                                    String userExeName,
+                                                    String userFileId,
+                                                    String userFileContent,
+                                                    Long testTime,
+                                                    Long maxMemory,
+                                                    Long maxOutputSize,
+                                                    Integer maxStack,
+                                                    List<String> validatorEnvs,
+                                                    String validatorExeSrc,
+                                                    String validatorExeName,
+                                                    String testCaseInputPath,
+                                                    String nextPassInFileId,
+                                                    String testCaseOutputPath,
+                                                    String feedbackTarFileId) throws SystemError {
+        long effectivePipeMax = Math.max(maxOutputSize != null ? maxOutputSize : 0L, STDIO_SIZE_MB * 1024 * 1024L);
+        long interactionLimit = Math.max(TIME_LIMIT_MS * 3L, testTime * 6L) * 1_000_000L;
+
+        // cmd[0]: 选手程序
+        JSONObject userCmd = new JSONObject();
+        userCmd.set("args", userArgs);
+        userCmd.set("env", userEnvs);
+
+        JSONArray userFiles = new JSONArray();
+        userFiles.put(new JSONObject());
+        userFiles.put(new JSONObject());
+        JSONObject userStderr = new JSONObject();
+        userStderr.set("name", "stderr");
+        userStderr.set("max", 16 * 1024 * 1024);
+        userFiles.put(userStderr);
+        userCmd.set("files", JSONUtil.parseArray(userFiles.toString().replace("{}", "null"), false));
+
+        userCmd.set("cpuLimit", testTime * 1_000_000L);
+        userCmd.set("clockLimit", interactionLimit + 1_000_000_000L);
+        userCmd.set("memoryLimit", (maxMemory + 100) * 1024 * 1024L);
+        userCmd.set("stackLimit", maxStack * 1024 * 1024L);
+        userCmd.set("procLimit", maxProcessNumber);
+
+        JSONObject exeFile = new JSONObject();
+        if (!StringUtils.isEmpty(userFileId)) {
+            exeFile.set("fileId", userFileId);
+        } else {
+            exeFile.set("content", userFileContent);
+        }
+        JSONObject userCopyIn = new JSONObject();
+        userCopyIn.set(userExeName, exeFile);
+        userCmd.set("copyIn", userCopyIn);
+        userCmd.set("copyOut", new JSONArray().put("stderr"));
+
+        // cmd[1]: Multi-Pass Output Validator (Interactor)
+        JSONObject valCmd = new JSONObject();
+        valCmd.set("args", Arrays.asList(
+                "/bin/sh",
+                "/w/mp_interactive_wrapper.sh",
+                "/w/" + validatorExeName,
+                "/w/pass.in",
+                "/w/case.ans"
+        ));
+        valCmd.set("env", validatorEnvs);
+
+        JSONArray valFiles = new JSONArray();
+        valFiles.put(new JSONObject());
+        valFiles.put(new JSONObject());
+        JSONObject valStderr = new JSONObject();
+        valStderr.set("name", "stderr");
+        valStderr.set("max", 65536);
+        valFiles.put(valStderr);
+        valCmd.set("files", JSONUtil.parseArray(valFiles.toString().replace("{}", "null"), false));
+
+        long valCpuMs = Math.max(TIME_LIMIT_MS, testTime * 2);
+        valCmd.set("cpuLimit", valCpuMs * 1_000_000L);
+        valCmd.set("clockLimit", interactionLimit + 1_000_000_000L);
+        valCmd.set("memoryLimit", Math.max(MEMORY_LIMIT_MB, (maxMemory + 100) * 2) * 1024 * 1024L);
+        valCmd.set("stackLimit", STACK_LIMIT_MB * 1024 * 1024L);
+        valCmd.set("procLimit", maxProcessNumber);
+
+        JSONObject valCopyIn = new JSONObject();
+        valCopyIn.set("mp_interactive_wrapper.sh", new JSONObject().set("content", MP_INTERACTIVE_WRAPPER_SCRIPT));
+        valCopyIn.set(validatorExeName, new JSONObject().set("src", validatorExeSrc));
+
+        JSONObject passIn = new JSONObject();
+        if (StringUtils.isEmpty(nextPassInFileId)) {
+            passIn.set("src", testCaseInputPath);
+        } else {
+            passIn.set("fileId", nextPassInFileId);
+        }
+        valCopyIn.set("pass.in", passIn);
+        valCopyIn.set("case.ans", new JSONObject().set("src", testCaseOutputPath));
+        if (!StringUtils.isEmpty(feedbackTarFileId)) {
+            valCopyIn.set("feedback_in.tar", new JSONObject().set("fileId", feedbackTarFileId));
+        }
+        valCmd.set("copyIn", valCopyIn);
+        valCmd.set("copyOut", new JSONArray().put("stderr").put("judgemessage.txt?").put("teammessage.txt?"));
+        valCmd.set("copyOutCached", new JSONArray().put("nextpass.in?").put("feedback_out.tar?"));
+        valCmd.set("copyOutMax", 64 * 1024 * 1024L);
+
+        // 双向管道映射：user.stdout -> val.stdin, val.stdout -> user.stdin
+        JSONArray pipeMapping = new JSONArray();
+
+        JSONObject userToVal = new JSONObject();
+        userToVal.set("in", new JSONObject().set("index", 0).set("fd", 1));
+        userToVal.set("out", new JSONObject().set("index", 1).set("fd", 0));
+        userToVal.set("max", effectivePipeMax);
+        userToVal.set("proxy", true);
+
+        JSONObject valToUser = new JSONObject();
+        valToUser.set("in", new JSONObject().set("index", 1).set("fd", 1));
+        valToUser.set("out", new JSONObject().set("index", 0).set("fd", 0));
+        valToUser.set("max", effectivePipeMax);
+        valToUser.set("proxy", true);
+
+        pipeMapping.add(userToVal);
+        pipeMapping.add(valToUser);
+
+        JSONObject param = new JSONObject();
+        param.set("cmd", new JSONArray().put(userCmd).put(valCmd));
+        param.set("pipeMapping", pipeMapping);
+        param.set("interactionLimit", interactionLimit);
+
+        JSONArray result = instance.run("/run", param);
+        if (result != null) {
+            for (int i = 0; i < result.size(); i++) {
+                JSONObject commandResult = result.getJSONObject(i);
+                String status = commandResult.getStr("status");
+                commandResult.set("originalStatus", status);
+                commandResult.set("status", RESULT_MAP_STATUS.get(status));
+            }
+        }
         return result;
     }
 

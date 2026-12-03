@@ -90,6 +90,13 @@ public class AdminProblemController {
         return adminProblemService.compileInteractive(compileDTO);
     }
 
+    @PostMapping("/compile-multi-pass")
+    @RequiresAuthentication
+    @RequiresRoles(value = {"root", "admin", "problem_admin"}, logical = Logical.OR)
+    public CommonResult compileMultiPass(@RequestBody CompileDTO compileDTO) {
+        return adminProblemService.compileMultiPass(compileDTO);
+    }
+
     @GetMapping("/import-remote-oj-problem")
     @RequiresAuthentication
     @RequiresRoles(value = {"root", "admin", "problem_admin"}, logical = Logical.OR)

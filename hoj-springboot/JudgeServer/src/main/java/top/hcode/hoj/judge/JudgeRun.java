@@ -39,6 +39,9 @@ public class JudgeRun {
     private InteractiveJudge interactiveJudge;
 
     @Resource
+    private MultiPassJudge multiPassJudge;
+
+    @Resource
     private TestJudge testJudge;
 
     @Resource
@@ -76,6 +79,11 @@ public class JudgeRun {
         LanguageConfig runConfig = languageConfigLoader.getLanguageConfigByName(judgeLanguage);
         LanguageConfig spjConfig = languageConfigLoader.getLanguageConfigByName("SPJ-" + problem.getSpjLanguage());
         LanguageConfig interactiveConfig = languageConfigLoader.getLanguageConfigByName("INTERACTIVE-" + problem.getSpjLanguage());
+        LanguageConfig multiPassConfig = languageConfigLoader.getLanguageConfigByName("MULTIPASS-" + problem.getSpjLanguage());
+        String multiPassValidatorPath = judgeMode == Constants.JudgeMode.MULTI_PASS && multiPassConfig != null
+                ? Compiler.getMultiPassValidatorDir(problem.getId(), problem.getCaseVersion())
+                  + File.separator + multiPassConfig.getExeName()
+                : null;
 
         final AbstractJudge abstractJudge = getAbstractJudge(judgeMode);
 
@@ -94,6 +102,10 @@ public class JudgeRun {
                 .runConfig(runConfig)
                 .spjRunConfig(spjConfig)
                 .interactiveRunConfig(interactiveConfig)
+                .multiPassRunConfig(multiPassConfig)
+                .multiPassValidatorPath(multiPassValidatorPath)
+                .maxPasses(problem.getMaxPasses() != null ? problem.getMaxPasses() : 2)
+                .isMultiPassInteractive(Boolean.TRUE.equals(problem.getIsMultiPassInteractive()))
                 .needUserOutputFile(getUserOutput)
                 .removeEOLBlank(problem.getIsRemoveEndBlank())
                 .isFileIO(problem.getIsFileIO())
@@ -399,6 +411,8 @@ public class JudgeRun {
                 return specialJudge;
             case INTERACTIVE:
                 return interactiveJudge;
+            case MULTI_PASS:
+                return multiPassJudge;
             default:
                 throw new RuntimeException("The problem judge mode is error:" + judgeMode);
         }
