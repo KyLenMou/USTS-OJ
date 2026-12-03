@@ -105,6 +105,7 @@ public class JudgeRun {
                 .multiPassRunConfig(multiPassConfig)
                 .multiPassValidatorPath(multiPassValidatorPath)
                 .maxPasses(problem.getMaxPasses() != null ? problem.getMaxPasses() : 2)
+                .isMultiPassInteractive(Boolean.TRUE.equals(problem.getIsMultiPassInteractive()))
                 .needUserOutputFile(getUserOutput)
                 .removeEOLBlank(problem.getIsRemoveEndBlank())
                 .isFileIO(problem.getIsFileIO())

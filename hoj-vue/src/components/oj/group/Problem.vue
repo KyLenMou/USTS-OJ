@@ -826,6 +826,16 @@
                 size="small"
               ></el-input-number>
             </el-form-item>
+            <el-form-item
+              v-if="problem.judgeMode == 'multi-pass'"
+              :label="$t('m.Multi_Pass_Interactive')"
+            >
+              <el-switch
+                v-model="problem.isMultiPassInteractive"
+                :active-text="$t('m.Yes')"
+                :inactive-text="$t('m.No')"
+              ></el-switch>
+            </el-form-item>
             <el-form-item v-if="problem.judgeMode != 'default'">
               <Accordion :title="
                   problem.judgeMode == 'spj'
@@ -1008,6 +1018,7 @@ export default {
         openCaseResult: true,
         judgeMode: "default",
         maxPasses: 2,
+        isMultiPassInteractive: false,
         judgeCaseMode: "default",
         userExtraFile: "",
         judgeExtraFile: "",
@@ -1108,6 +1119,7 @@ export default {
         openCaseResult: true,
         judgeMode: "default",
         maxPasses: 2,
+        isMultiPassInteractive: false,
         judgeCaseMode: "default",
         userExtraFile: null,
         judgeExtraFile: null,
@@ -1232,6 +1244,9 @@ export default {
           this.spjRecord.spjCode = data.spjCode;
           if (!data.maxPasses) {
             data.maxPasses = 2;
+          }
+          if (data.isMultiPassInteractive === undefined || data.isMultiPassInteractive === null) {
+            data.isMultiPassInteractive = false;
           }
           this.judgeModeRecord = data.judgeMode || "default";
           this.judgeCaseModeRecord = data.judgeCaseModeRecord;

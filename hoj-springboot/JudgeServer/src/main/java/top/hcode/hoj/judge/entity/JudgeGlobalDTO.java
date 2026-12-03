@@ -110,6 +110,11 @@ public class JudgeGlobalDTO implements Serializable {
     private Integer maxPasses;
 
     /**
+     * Multi-Pass通信题是否启用轮内交互
+     */
+    private Boolean isMultiPassInteractive;
+
+    /**
      * 是否需要生成用户程序输出的文件
      */
     private Boolean needUserOutputFile;

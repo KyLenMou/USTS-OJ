@@ -782,9 +782,13 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
 
         if (Constants.JudgeMode.DEFAULT.getMode().equals(effectiveJudgeMode)) {
             problem.setSpjLanguage(null).setSpjCode(null);
+            problem.setIsMultiPassInteractive(false);
         } else if (Constants.JudgeMode.MULTI_PASS.getMode().equals(effectiveJudgeMode)) {
             if (problem.getMaxPasses() == null) {
                 problem.setMaxPasses(2);
+            }
+            if (problem.getIsMultiPassInteractive() == null) {
+                problem.setIsMultiPassInteractive(false);
             }
             if (problem.getMaxPasses() < 2 || problem.getMaxPasses() > 16) {
                 throw new RuntimeException("Multi-Pass 通信题的最大运行轮数必须在 2 到 16 之间！");
@@ -792,6 +796,8 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
             if (Boolean.TRUE.equals(problem.getIsFileIO())) {
                 throw new RuntimeException("Multi-Pass 通信题不支持与 File IO 同时启用！");
             }
+        } else {
+            problem.setIsMultiPassInteractive(false);
         }
         return effectiveJudgeMode;
     }

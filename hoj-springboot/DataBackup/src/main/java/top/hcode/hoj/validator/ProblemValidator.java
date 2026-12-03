@@ -128,6 +128,9 @@ public class ProblemValidator {
         if (problem.getMaxPasses() == null) {
             problem.setMaxPasses(2);
         }
+        if (problem.getIsMultiPassInteractive() == null) {
+            problem.setIsMultiPassInteractive(false);
+        }
         if (problem.getMaxPasses() < 2 || problem.getMaxPasses() > 16) {
             throw new StatusFailException("Multi-Pass 通信题的最大运行轮数必须在 2 到 16 之间！");
         }

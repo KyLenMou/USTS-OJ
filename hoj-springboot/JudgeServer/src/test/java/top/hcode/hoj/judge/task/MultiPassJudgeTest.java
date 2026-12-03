@@ -479,4 +479,224 @@ public class MultiPassJudgeTest {
             deleteCounts.computeIfAbsent(fileId, k -> new AtomicInteger()).incrementAndGet();
         }
     }
+
+    /**
+     * 场景 8：Multi-Pass + Interactive 交互多轮 AC、SIGPIPE 归因 WA、RE 缓存清理及 Wrapper 断言
+     */
+    @Test
+    public void test8_interactiveMultiPassAcSigpipeWaAndCrashCleanup() throws SystemError {
+        assertTrue(SandboxRun.MP_INTERACTIVE_WRAPPER_SCRIPT.contains("rm -f /w/feedback/nextpass.in"));
+        assertTrue(SandboxRun.MP_INTERACTIVE_WRAPPER_SCRIPT.contains("\"$1\" \"$2\" \"$3\" /w/feedback/\n"));
+        assertFalse(SandboxRun.MP_INTERACTIVE_WRAPPER_SCRIPT.contains("< \"$4\""));
+        assertTrue(SandboxRun.MP_INTERACTIVE_WRAPPER_SCRIPT.contains("exec 1>/dev/null 0</dev/null"));
+
+        // 8A: 2 轮交互 AC
+        InteractiveStubClient acClient = new InteractiveStubClient();
+        acClient.enqueuePair(
+                userResult("Accepted", 0, 50, 2048, null).getJSONObject(0),
+                validatorResult("Nonzero Exit Status", 42, "next_1", "fb_1", null, null).getJSONObject(0)
+        );
+        acClient.enqueuePair(
+                userResult("Accepted", 0, 120, 4096, null).getJSONObject(0),
+                validatorResult("Nonzero Exit Status", 42, null, "fb_2", "guessed x=1500", null, null).getJSONObject(0)
+        );
+
+        JudgeGlobalDTO dto = createJudgeGlobalDTO(2);
+        dto.setIsMultiPassInteractive(true);
+        JSONObject acRes = new MultiPassJudge(acClient).judge(createJudgeDTO(), dto);
+
+        assertEquals(Constants.Judge.STATUS_ACCEPTED.getStatus(), acRes.getInt("status"));
+        assertEquals(120L, acRes.getLong("time"));
+        assertEquals(4096L, acRes.getLong("memory"));
+        assertEquals(2, acClient.interactiveCalls);
+        assertNull(acClient.nextPassInArgs.get(0));
+        assertEquals("next_1", acClient.nextPassInArgs.get(1));
+        assertEquals("fb_1", acClient.feedbackInArgs.get(1));
+        assertTrue(acClient.deletedFiles.containsAll(Arrays.asList("next_1", "fb_1", "fb_2")));
+
+        // 8B: Pass 2 选手因 Validator 提前判 WA(43) 收到 SIGPIPE(13) -> 判 WA 而非 RE
+        InteractiveStubClient sigpipeClient = new InteractiveStubClient();
+        sigpipeClient.enqueuePair(
+                userResult("Accepted", 0, 40, 2048, null).getJSONObject(0),
+                validatorResult("Nonzero Exit Status", 42, "sp_next", "sp_fb1", null, null).getJSONObject(0)
+        );
+        sigpipeClient.enqueueValidatorFinishesFirst(
+                userResult("Signalled", 13, 60, 2048, null).getJSONObject(0),
+                validatorResult("Nonzero Exit Status", 43, null, "sp_fb2", "too many queries", "Query limit exceeded", null).getJSONObject(0)
+        );
+
+        JSONObject waRes = new MultiPassJudge(sigpipeClient).judge(createJudgeDTO(), dto);
+        assertEquals(Constants.Judge.STATUS_WRONG_ANSWER.getStatus(), waRes.getInt("status"));
+        assertEquals("[Pass 2] Query limit exceeded", waRes.getStr("errMsg"));
+        assertTrue(sigpipeClient.deletedFiles.containsAll(Arrays.asList("sp_next", "sp_fb1", "sp_fb2")));
+
+        // 8C: Pass 2 选手 SIGSEGV(11) 崩溃 -> 即使 Validator 读到 EOF 退 43，也判 RE 且清理缓存
+        InteractiveStubClient crashClient = new InteractiveStubClient();
+        crashClient.enqueuePair(
+                userResult("Accepted", 0, 40, 2048, null).getJSONObject(0),
+                validatorResult("Nonzero Exit Status", 42, "cr_next", "cr_fb1", null, null).getJSONObject(0)
+        );
+        crashClient.enqueuePair(
+                userResult("Signalled", 11, 60, 2048, null).getJSONObject(0),
+                validatorResult("Nonzero Exit Status", 43, null, "cr_fb2", "unexpected EOF", null).getJSONObject(0)
+        );
+
+        JSONObject reRes = new MultiPassJudge(crashClient).judge(createJudgeDTO(), dto);
+        assertEquals(Constants.Judge.STATUS_RUNTIME_ERROR.getStatus(), reRes.getInt("status"));
+        assertTrue(reRes.getStr("errMsg").contains("Segmentation fault"));
+        assertTrue(crashClient.deletedFiles.containsAll(Arrays.asList("cr_next", "cr_fb1", "cr_fb2")));
+
+        // 8D: Pass 2 Validator 崩溃/超时/异常退出导致选手 SIGPIPE(13) -> 判 SE 而非 RE，且清理缓存
+        InteractiveStubClient valCrashClient = new InteractiveStubClient();
+        valCrashClient.enqueuePair(
+                userResult("Accepted", 0, 40, 2048, null).getJSONObject(0),
+                validatorResult("Nonzero Exit Status", 42, "vc_next", "vc_fb1", null, null).getJSONObject(0)
+        );
+        valCrashClient.enqueueValidatorFinishesFirst(
+                userResult("Signalled", 13, 60, 2048, null).getJSONObject(0),
+                validatorResult("Signalled", 11, null, "vc_fb2", "val segfault", null).getJSONObject(0)
+        );
+
+        JSONObject valCrashRes = new MultiPassJudge(valCrashClient).judge(createJudgeDTO(), dto);
+        assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), valCrashRes.getInt("status"));
+        assertTrue(valCrashRes.getStr("errMsg").contains("Validator abnormal status: Signalled"));
+        assertTrue(valCrashClient.deletedFiles.containsAll(Arrays.asList("vc_next", "vc_fb1", "vc_fb2")));
+
+        InteractiveStubClient valBadCodeClient = new InteractiveStubClient();
+        valBadCodeClient.enqueueValidatorFinishesFirst(
+                userResult("Signalled", 13, 50, 2048, null).getJSONObject(0),
+                validatorResult("Nonzero Exit Status", 1, "vb_next", "vb_fb1", null, null).getJSONObject(0)
+        );
+
+        JSONObject valBadCodeRes = new MultiPassJudge(valBadCodeClient).judge(createJudgeDTO(), dto);
+        assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), valBadCodeRes.getInt("status"));
+        assertTrue(valBadCodeClient.deletedFiles.containsAll(Arrays.asList("vb_next", "vb_fb1")));
+
+        // 8E: Pass 1 Validator 正常退出 42 时选手仍因 SIGPIPE(13) 挂掉 -> 判 RE
+        InteractiveStubClient extraWriteClient = new InteractiveStubClient();
+        extraWriteClient.enqueuePair(
+                userResult("Signalled", 13, 50, 2048, null).getJSONObject(0),
+                validatorResult("Nonzero Exit Status", 42, null, "ew_fb1", null, null).getJSONObject(0)
+        );
+
+        JSONObject ewRes = new MultiPassJudge(extraWriteClient).judge(createJudgeDTO(), dto);
+        assertEquals(Constants.Judge.STATUS_RUNTIME_ERROR.getStatus(), ewRes.getInt("status"));
+        assertTrue(ewRes.getStr("errMsg").contains("Broken pipe"));
+        assertTrue(extraWriteClient.deletedFiles.contains("ew_fb1"));
+
+        // 8F: 选手先达到 CPU 时间限制，随后裁判读到 EOF 并返回 WA。
+        InteractiveStubClient tleSigpipeClient = new InteractiveStubClient();
+        tleSigpipeClient.enqueuePair(
+                userResult("Time Limit Exceeded", 9, 1500, 2048, null).getJSONObject(0),
+                validatorResult("Nonzero Exit Status", 43, null, "tle_fb1", null, null).getJSONObject(0)
+        );
+
+        JSONObject tleRes = new MultiPassJudge(tleSigpipeClient).judge(createJudgeDTO(), dto);
+        assertEquals(Constants.Judge.STATUS_TIME_LIMIT_EXCEEDED.getStatus(), tleRes.getInt("status"));
+        assertTrue(tleSigpipeClient.deletedFiles.contains("tle_fb1"));
+    }
+
+    @Test
+    public void interactiveValidatorRejectionSurvivesNonzeroUserExit() throws SystemError {
+        InteractiveStubClient sandbox = new InteractiveStubClient();
+        sandbox.enqueueValidatorFinishesFirst(
+                userResult("Nonzero Exit Status", 7, 50, 2048, null).getJSONObject(0),
+                validatorResult("Nonzero Exit Status", 43, null, "feedback", null, null).getJSONObject(0)
+        );
+        assertEquals(Constants.Judge.STATUS_WRONG_ANSWER.getStatus(), judgeInteractive(sandbox).getInt("status"));
+        assertTrue(sandbox.deletedFiles.contains("feedback"));
+    }
+
+    @Test
+    public void interactiveOutputLimitIsAttributedToTheOverflowingProgram() throws SystemError {
+        InteractiveStubClient userOverflow = new InteractiveStubClient();
+        userOverflow.enqueuePair(
+                userResult("Accepted", 0, 50, 2048, null).getJSONObject(0).set("pipeOverflowAt", 5L),
+                validatorResult("Nonzero Exit Status", 42, null, "output-fb", null, null).getJSONObject(0)
+        );
+        assertEquals(Constants.Judge.STATUS_RUNTIME_ERROR.getStatus(), judgeInteractive(userOverflow).getInt("status"));
+        assertTrue(userOverflow.deletedFiles.contains("output-fb"));
+
+        InteractiveStubClient validatorOverflow = new InteractiveStubClient();
+        validatorOverflow.enqueueValidatorFinishesFirst(
+                userResult("Nonzero Exit Status", 7, 50, 2048, null).getJSONObject(0),
+                validatorResult("Nonzero Exit Status", 42, null, "validator-fb", null, null)
+                        .getJSONObject(0).set("pipeOverflowAt", 5L)
+        );
+        JSONObject result = judgeInteractive(validatorOverflow);
+        assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), result.getInt("status"));
+        assertTrue(result.getStr("errMsg").contains("Validator output limit exceeded"));
+        assertTrue(validatorOverflow.deletedFiles.contains("validator-fb"));
+    }
+
+    @Test
+    public void interactiveWallClockTimeoutIsSystemError() throws SystemError {
+        InteractiveStubClient sandbox = new InteractiveStubClient();
+        sandbox.enqueuePair(
+                userResult("Signalled", 9, 2, 2048, null).getJSONObject(0).set("interactionTimedOut", true),
+                validatorResult("Nonzero Exit Status", 42, null, "timeout-fb", null, null)
+                        .getJSONObject(0).set("interactionTimedOut", true)
+        );
+        JSONObject result = judgeInteractive(sandbox);
+        assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), result.getInt("status"));
+        assertTrue(result.getStr("errMsg").contains("Interaction exceeded the wall-clock limit"));
+        assertTrue(sandbox.deletedFiles.contains("timeout-fb"));
+    }
+
+    private JSONObject judgeInteractive(InteractiveStubClient sandbox) throws SystemError {
+        JudgeGlobalDTO dto = createJudgeGlobalDTO(2);
+        dto.setIsMultiPassInteractive(true);
+        return new MultiPassJudge(sandbox).judge(createJudgeDTO(), dto);
+    }
+
+    private static class InteractiveStubClient implements MultiPassSandboxClient {
+        final Queue<JSONArray> pairQueue = new LinkedList<>();
+        final List<String> nextPassInArgs = new ArrayList<>();
+        final List<String> feedbackInArgs = new ArrayList<>();
+        final Set<String> deletedFiles = new HashSet<>();
+        int interactiveCalls = 0;
+
+        void enqueuePair(JSONObject userRes, JSONObject valRes) {
+            pairQueue.add(new JSONArray().put(userRes.set("completedAt", 10L)).put(valRes.set("completedAt", 20L)));
+        }
+
+        void enqueueValidatorFinishesFirst(JSONObject userRes, JSONObject valRes) {
+            pairQueue.add(new JSONArray().put(userRes.set("completedAt", 20L)).put(valRes.set("completedAt", 10L)));
+        }
+
+        @Override
+        public JSONArray runUserPass(List<String> args, List<String> envs, String testCaseInputPath,
+                                     String nextPassInFileId, Long testTime, Long maxMemory, Long maxOutputSize,
+                                     Integer maxStack, String exeName, String userFileId, String userFileContent) {
+            throw new AssertionError("Should not invoke non-interactive runUserPass");
+        }
+
+        @Override
+        public JSONArray runValidatorPass(List<String> validatorEnvs, String validatorExeSrc, String validatorExeName,
+                                          String testCaseInputPath, String nextPassInFileId, String testCaseOutputPath,
+                                          String userOutFileId, String feedbackTarFileId) {
+            throw new AssertionError("Should not invoke non-interactive runValidatorPass");
+        }
+
+        @Override
+        public JSONArray runInteractivePass(List<String> userArgs, List<String> userEnvs, String userExeName,
+                                            String userFileId, String userFileContent, Long testTime,
+                                            Long maxMemory, Long maxOutputSize, Integer maxStack,
+                                            List<String> validatorEnvs, String validatorExeSrc,
+                                            String validatorExeName, String testCaseInputPath,
+                                            String nextPassInFileId, String testCaseOutputPath,
+                                            String feedbackTarFileId) {
+            interactiveCalls++;
+            nextPassInArgs.add(nextPassInFileId);
+            feedbackInArgs.add(feedbackTarFileId);
+            return pairQueue.poll();
+        }
+
+        @Override
+        public void delFileSafe(String fileId) {
+            if (fileId != null) {
+                deletedFiles.add(fileId);
+            }
+        }
+    }
 }

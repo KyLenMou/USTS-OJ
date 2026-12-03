@@ -263,6 +263,7 @@ export const m = {
   Multi_Pass_Judge_Mode_Tips: '多轮通信判题（ICPC / DOMjudge Multi-Pass 标准）：同一选手程序将在隔离沙箱中运行 2~16 轮（时间限制按每轮独立计算），每轮由 Output Validator 校验输出并可通过 feedbackdir/nextpass.in 驱动下一轮（退出码 42 为通过/继续，43 为答案错误）',
   Multi_Pass_Language: 'Multi-Pass 校验程序语言',
   Multi_Pass_Max_Passes: '最大运行轮数 (Max Passes)',
+  Multi_Pass_Interactive: '启用轮内交互 (Interactive)',
   Multi_Pass_File_IO_Conflict: 'Multi-Pass 通信题不支持与文件 IO 同时启用，已自动切换为标准 IO',
   SPJ_Language: '特殊判题程序语言',
   Compile: '编译',

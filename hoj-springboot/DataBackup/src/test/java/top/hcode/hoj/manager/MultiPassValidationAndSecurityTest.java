@@ -79,9 +79,10 @@ class MultiPassValidationAndSecurityTest {
     void validateMultiPassConfigHandlesDefaultsBoundsAndFileIOConflict() throws Exception {
         ProblemValidator validator = new ProblemValidator();
 
-        Problem defaulted = new Problem().setMaxPasses(null).setIsFileIO(false);
+        Problem defaulted = new Problem().setMaxPasses(null).setIsMultiPassInteractive(null).setIsFileIO(false);
         validator.validateMultiPassConfig(defaulted);
         assertEquals(2, defaulted.getMaxPasses());
+        assertEquals(Boolean.FALSE, defaulted.getIsMultiPassInteractive());
 
         assertDoesNotThrow(() -> validator.validateMultiPassConfig(new Problem().setMaxPasses(16).setIsFileIO(false)));
         assertThrows(StatusFailException.class,
@@ -355,6 +356,7 @@ class MultiPassValidationAndSecurityTest {
                         .setProblemId("P102")
                         .setType(Constants.Contest.TYPE_ACM.getCode())
                         .setJudgeMode(Constants.JudgeMode.DEFAULT.getMode())
+                        .setIsMultiPassInteractive(true)
                         .setJudgeCaseMode(Constants.JudgeCaseMode.DEFAULT.getMode())
                         .setSpjCode("unused")
                         .setSpjLanguage("C++"))
@@ -366,6 +368,7 @@ class MultiPassValidationAndSecurityTest {
         assertTrue(service.adminAddProblem(problemOnlyDefault));
         assertEquals(Constants.JudgeMode.DEFAULT.getMode(), problemOnlyDefault.getProblem().getJudgeMode());
         assertEquals(Constants.JudgeMode.DEFAULT.getMode(), problemOnlyDefault.getJudgeMode());
+        assertEquals(Boolean.FALSE, problemOnlyDefault.getProblem().getIsMultiPassInteractive());
         assertNull(problemOnlyDefault.getProblem().getSpjCode());
         assertNull(problemOnlyDefault.getProblem().getSpjLanguage());
         verify(asyncDelegate).initUploadTestCase(
@@ -408,6 +411,7 @@ class MultiPassValidationAndSecurityTest {
         Problem updatedProblem = dtoOnlyMultiPassUpdate.getProblem();
         assertEquals(Constants.JudgeMode.MULTI_PASS.getMode(), updatedProblem.getJudgeMode());
         assertEquals(2, updatedProblem.getMaxPasses());
+        assertEquals(Boolean.FALSE, updatedProblem.getIsMultiPassInteractive());
         String multiPassVersion = updatedProblem.getCaseVersion();
         assertNotEquals(savedProblem.getCaseVersion(), multiPassVersion);
         verify(asyncDelegate).initUploadTestCase(

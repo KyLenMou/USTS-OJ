@@ -15,8 +15,10 @@ import top.hcode.hoj.judge.entity.JudgeGlobalDTO;
 import top.hcode.hoj.judge.entity.LanguageConfig;
 import top.hcode.hoj.judge.entity.SandBoxRes;
 import top.hcode.hoj.util.Constants;
+import top.hcode.hoj.util.JudgeUtils;
 
 import java.io.File;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -67,42 +69,109 @@ public class MultiPassJudge extends AbstractJudge {
         String nextPassInFileId = null;
         String feedbackTarFileId = null;
 
+        boolean interactive = Boolean.TRUE.equals(judgeGlobalDTO.getIsMultiPassInteractive());
+
         try (SandboxFileScope caseScope = new SandboxFileScope(sandboxClient::delFileSafe)) {
             for (int pass = 1; pass <= maxPasses; pass++) {
                 try (SandboxFileScope passScope = new SandboxFileScope(sandboxClient::delFileSafe)) {
-                    // 1. 执行本轮选手程序
-                    PassResult passResult = passRunner.runPass(pass, judgeDTO, judgeGlobalDTO, nextPassInFileId);
-                    passScope.track(passResult.getUserOutFileId());
+                    PassResult passResult;
+                    JSONObject valRes;
 
-                    long passTime = passResult.getTimeMs() != null ? passResult.getTimeMs() : 0L;
-                    long passMemory = passResult.getMemoryKb() != null ? passResult.getMemoryKb() : 0L;
-                    maxTime = Math.max(maxTime, passTime);
-                    maxMemory = Math.max(maxMemory, passMemory);
+                    if (interactive) {
+                        // 1. 交互模式：同轮并发启动选手程序与 Validator（双向管道通信）
+                        LanguageConfig runConfig = judgeGlobalDTO.getRunConfig();
+                        List<String> userArgs = JudgeUtils.translateCommandline(runConfig.getRunCommand());
 
-                    // 2. 选手运行结果校验与异常短路（非 AC 绝不调用 Validator）
-                    JSONObject userFailure = checkUserPassFailure(pass, passResult, judgeGlobalDTO, maxTime, maxMemory);
-                    if (userFailure != null) {
-                        return userFailure;
+                        JSONArray pairResult = sandboxClient.runInteractivePass(
+                                userArgs,
+                                runConfig.getRunEnvs(),
+                                runConfig.getExeName(),
+                                judgeGlobalDTO.getUserFileId(),
+                                judgeGlobalDTO.getUserFileContent(),
+                                judgeGlobalDTO.getTestTime(),
+                                judgeGlobalDTO.getMaxMemory(),
+                                judgeDTO.getMaxOutputSize(),
+                                judgeGlobalDTO.getMaxStack(),
+                                multiPassRunConfig.getRunEnvs(),
+                                validatorExeSrc,
+                                validatorExeName,
+                                judgeDTO.getTestCaseInputPath(),
+                                nextPassInFileId,
+                                judgeDTO.getTestCaseOutputPath(),
+                                feedbackTarFileId
+                        );
+
+                        if (pairResult != null && pairResult.size() > 1) {
+                            JSONObject cacheIds = pairResult.getJSONObject(1).getJSONObject("fileIds");
+                            if (cacheIds != null) {
+                                passScope.track(cacheIds.getStr("nextpass.in"));
+                                passScope.track(cacheIds.getStr("feedback_out.tar"));
+                            }
+                        }
+                        if (pairResult == null || pairResult.size() != 2) {
+                            return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory,
+                                    String.format("[Pass %d] Interactive Multi-Pass returned incomplete result.", pass));
+                        }
+
+                        JSONObject userRes = (JSONObject) pairResult.get(0);
+                        valRes = (JSONObject) pairResult.get(1);
+
+                        JSONObject userFiles = userRes.getJSONObject("files");
+                        passResult = PassResult.builder()
+                                .status(userRes.getInt("status"))
+                                .originalStatus(userRes.getStr("originalStatus"))
+                                .exitCode(userRes.getLong("exitStatus", 0L))
+                                .timeMs(userRes.getLong("time", 0L) / 1_000_000L)
+                                .memoryKb(userRes.getLong("memory", 0L) / 1024L)
+                                .stderr(userFiles != null ? userFiles.getStr("stderr") : null)
+                                .build();
+
+                        long passTime = passResult.getTimeMs() != null ? passResult.getTimeMs() : 0L;
+                        long passMemory = passResult.getMemoryKb() != null ? passResult.getMemoryKb() : 0L;
+                        maxTime = Math.max(maxTime, passTime);
+                        maxMemory = Math.max(maxMemory, passMemory);
+
+                        // 使用同一时钟上的沙箱事件合并两端判定。
+                        JSONObject userFailure = checkInteractiveUserPassFailure(
+                                pass, passResult, userRes, valRes, judgeGlobalDTO, maxTime, maxMemory);
+                        if (userFailure != null) {
+                            return userFailure;
+                        }
+                    } else {
+                        // 1. 非交互模式：先执行本轮选手程序
+                        passResult = passRunner.runPass(pass, judgeDTO, judgeGlobalDTO, nextPassInFileId);
+                        passScope.track(passResult.getUserOutFileId());
+
+                        long passTime = passResult.getTimeMs() != null ? passResult.getTimeMs() : 0L;
+                        long passMemory = passResult.getMemoryKb() != null ? passResult.getMemoryKb() : 0L;
+                        maxTime = Math.max(maxTime, passTime);
+                        maxMemory = Math.max(maxMemory, passMemory);
+
+                        // 2. 选手运行结果校验与异常短路（非 AC 绝不调用 Validator）
+                        JSONObject userFailure = checkUserPassFailure(pass, passResult, judgeGlobalDTO, maxTime, maxMemory);
+                        if (userFailure != null) {
+                            return userFailure;
+                        }
+
+                        // 3. 调用本轮 ICPC / DOMjudge Output Validator
+                        JSONArray validatorResultList = sandboxClient.runValidatorPass(
+                                multiPassRunConfig.getRunEnvs(),
+                                validatorExeSrc,
+                                validatorExeName,
+                                judgeDTO.getTestCaseInputPath(),
+                                nextPassInFileId,
+                                judgeDTO.getTestCaseOutputPath(),
+                                passResult.getUserOutFileId(),
+                                feedbackTarFileId
+                        );
+
+                        if (validatorResultList == null || validatorResultList.isEmpty()) {
+                            return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory,
+                                    String.format("[Pass %d] Validator returned empty result.", pass));
+                        }
+
+                        valRes = (JSONObject) validatorResultList.get(0);
                     }
-
-                    // 3. 调用本轮 ICPC / DOMjudge Output Validator
-                    JSONArray validatorResultList = sandboxClient.runValidatorPass(
-                            multiPassRunConfig.getRunEnvs(),
-                            validatorExeSrc,
-                            validatorExeName,
-                            judgeDTO.getTestCaseInputPath(),
-                            nextPassInFileId,
-                            judgeDTO.getTestCaseOutputPath(),
-                            passResult.getUserOutFileId(),
-                            feedbackTarFileId
-                    );
-
-                    if (validatorResultList == null || validatorResultList.isEmpty()) {
-                        return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory,
-                                String.format("[Pass %d] Validator returned empty result.", pass));
-                    }
-
-                    JSONObject valRes = (JSONObject) validatorResultList.get(0);
                     JSONObject valFileIds = valRes.getJSONObject("fileIds");
                     String newNextInId = valFileIds != null ? valFileIds.getStr("nextpass.in") : null;
                     String newFeedbackId = valFileIds != null ? valFileIds.getStr("feedback_out.tar") : null;
@@ -183,6 +252,45 @@ public class MultiPassJudge extends AbstractJudge {
 
         return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory,
                 "Multi-Pass judge exited unexpectedly.");
+    }
+
+    private JSONObject checkInteractiveUserPassFailure(int pass,
+                                                       PassResult passResult,
+                                                       JSONObject userRes,
+                                                       JSONObject valRes,
+                                                       JudgeGlobalDTO judgeGlobalDTO,
+                                                       long maxTime,
+                                                       long maxMemory) {
+        long userCompletedAt = userRes.getLong("completedAt", 0L);
+        long validatorCompletedAt = valRes.getLong("completedAt", 0L);
+        if (userCompletedAt <= 0 || validatorCompletedAt <= 0) {
+            return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory,
+                    String.format("[Pass %d] Interactive Multi-Pass requires the USTS-OJ sandbox.", pass));
+        }
+        if (valRes.getLong("pipeOverflowAt", 0L) > 0) {
+            return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory,
+                    String.format("[Pass %d] Validator output limit exceeded.", pass));
+        }
+        long userOverflowAt = userRes.getLong("pipeOverflowAt", 0L);
+        boolean validatorTimedOut = Boolean.TRUE.equals(valRes.getBool("interactionTimedOut"));
+        boolean validatorAccepted = "Nonzero Exit Status".equals(valRes.getStr("originalStatus"))
+                && Objects.equals(valRes.getInt("exitStatus"), VALIDATOR_EXIT_AC);
+        if (!validatorAccepted && !validatorTimedOut && validatorCompletedAt < userCompletedAt
+                && (userOverflowAt == 0 || validatorCompletedAt < userOverflowAt)) {
+            return null;
+        }
+        if (userOverflowAt > 0) {
+            return buildResult(Constants.Judge.STATUS_RUNTIME_ERROR.getStatus(), maxTime, maxMemory,
+                    String.format("[Pass %d] The output character length of the program exceeds the limit", pass));
+        }
+        if (!Boolean.TRUE.equals(userRes.getBool("interactionTimedOut"))) {
+            JSONObject userFailure = checkUserPassFailure(pass, passResult, judgeGlobalDTO, maxTime, maxMemory);
+            if (userFailure != null || !validatorTimedOut) {
+                return userFailure;
+            }
+        }
+        return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory,
+                String.format("[Pass %d] Interaction exceeded the wall-clock limit.", pass));
     }
 
     private JSONObject checkUserPassFailure(int pass,

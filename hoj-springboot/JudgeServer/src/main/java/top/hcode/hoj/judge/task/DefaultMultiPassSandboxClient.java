@@ -62,6 +62,43 @@ public class DefaultMultiPassSandboxClient implements MultiPassSandboxClient {
     }
 
     @Override
+    public JSONArray runInteractivePass(List<String> userArgs,
+                                        List<String> userEnvs,
+                                        String userExeName,
+                                        String userFileId,
+                                        String userFileContent,
+                                        Long testTime,
+                                        Long maxMemory,
+                                        Long maxOutputSize,
+                                        Integer maxStack,
+                                        List<String> validatorEnvs,
+                                        String validatorExeSrc,
+                                        String validatorExeName,
+                                        String testCaseInputPath,
+                                        String nextPassInFileId,
+                                        String testCaseOutputPath,
+                                        String feedbackTarFileId) throws SystemError {
+        return SandboxRun.multiPassInteractiveRun(
+                userArgs,
+                userEnvs,
+                userExeName,
+                userFileId,
+                userFileContent,
+                testTime,
+                maxMemory,
+                maxOutputSize,
+                maxStack,
+                validatorEnvs,
+                validatorExeSrc,
+                validatorExeName,
+                testCaseInputPath,
+                nextPassInFileId,
+                testCaseOutputPath,
+                feedbackTarFileId
+        );
+    }
+
+    @Override
     public void delFileSafe(String fileId) {
         SandboxRun.delFileSafe(fileId);
     }

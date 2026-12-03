@@ -31,5 +31,24 @@ public interface MultiPassSandboxClient {
                                String userOutFileId,
                                String feedbackTarFileId) throws SystemError;
 
+    default JSONArray runInteractivePass(List<String> userArgs,
+                                         List<String> userEnvs,
+                                         String userExeName,
+                                         String userFileId,
+                                         String userFileContent,
+                                         Long testTime,
+                                         Long maxMemory,
+                                         Long maxOutputSize,
+                                         Integer maxStack,
+                                         List<String> validatorEnvs,
+                                         String validatorExeSrc,
+                                         String validatorExeName,
+                                         String testCaseInputPath,
+                                         String nextPassInFileId,
+                                         String testCaseOutputPath,
+                                         String feedbackTarFileId) throws SystemError {
+        throw new SystemError("Interactive Multi-Pass is not supported by this sandbox client.", null, null);
+    }
+
     void delFileSafe(String fileId);
 }

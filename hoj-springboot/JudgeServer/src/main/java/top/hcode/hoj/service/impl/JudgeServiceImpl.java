@@ -79,6 +79,7 @@ public class JudgeServiceImpl implements JudgeService {
                         "difficulty",
                         "judge_mode",
                         "max_passes",
+                        "is_multi_pass_interactive",
                         "judge_case_mode",
                         "time_limit",
                         "memory_limit",
