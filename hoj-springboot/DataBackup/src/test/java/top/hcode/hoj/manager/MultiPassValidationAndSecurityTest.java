@@ -5,6 +5,7 @@ import org.apache.shiro.util.ThreadContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationContext;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -18,19 +19,23 @@ import top.hcode.hoj.dao.contest.ContestProblemEntityService;
 import top.hcode.hoj.dao.group.GroupEntityService;
 import top.hcode.hoj.dao.judge.JudgeEntityService;
 import top.hcode.hoj.dao.problem.*;
+import top.hcode.hoj.dao.problem.impl.ProblemEntityServiceImpl;
 import top.hcode.hoj.dao.user.UserInfoEntityService;
 import top.hcode.hoj.judge.Dispatcher;
 import top.hcode.hoj.manager.file.TestCaseManager;
 import top.hcode.hoj.manager.group.problem.GroupProblemManager;
 import top.hcode.hoj.manager.oj.ContestManager;
 import top.hcode.hoj.manager.oj.JudgeManager;
+import top.hcode.hoj.mapper.ProblemMapper;
 import top.hcode.hoj.pojo.dto.CompileDTO;
+import top.hcode.hoj.pojo.dto.ProblemDTO;
 import top.hcode.hoj.pojo.dto.TestJudgeDTO;
 import top.hcode.hoj.pojo.entity.contest.Contest;
 import top.hcode.hoj.pojo.entity.contest.ContestProblem;
 import top.hcode.hoj.pojo.entity.group.Group;
 import top.hcode.hoj.pojo.entity.problem.Language;
 import top.hcode.hoj.pojo.entity.problem.Problem;
+import top.hcode.hoj.pojo.entity.problem.ProblemCase;
 import top.hcode.hoj.pojo.entity.problem.ProblemLanguage;
 import top.hcode.hoj.pojo.vo.ProblemCountVO;
 import top.hcode.hoj.pojo.vo.ProblemInfoVO;
@@ -279,5 +284,154 @@ class MultiPassValidationAndSecurityTest {
                 .thenReturn(CommonResult.successResponse());
         assertDoesNotThrow(() -> manager.compileMultiPass(dto, 5L));
         assertEquals("test-token", dto.getToken());
+    }
+
+    @Test
+    void problemValidatorSyncAndValidateJudgeModeRejectsMismatchAndUnifiesEmptyField() throws Exception {
+        ProblemValidator validator = new ProblemValidator();
+
+        ProblemDTO mismatch = new ProblemDTO()
+                .setJudgeMode(Constants.JudgeMode.MULTI_PASS.getMode())
+                .setProblem(new Problem().setJudgeMode(Constants.JudgeMode.DEFAULT.getMode()));
+        assertThrows(StatusFailException.class, () -> validator.syncAndValidateJudgeMode(mismatch));
+
+        ProblemDTO dtoOnly = new ProblemDTO()
+                .setJudgeMode(Constants.JudgeMode.MULTI_PASS.getMode())
+                .setProblem(new Problem().setJudgeMode(null));
+        assertEquals(Constants.JudgeMode.MULTI_PASS.getMode(), validator.syncAndValidateJudgeMode(dtoOnly));
+        assertEquals(Constants.JudgeMode.MULTI_PASS.getMode(), dtoOnly.getProblem().getJudgeMode());
+
+        ProblemDTO problemOnly = new ProblemDTO()
+                .setJudgeMode(null)
+                .setProblem(new Problem().setJudgeMode(Constants.JudgeMode.DEFAULT.getMode()));
+        assertEquals(Constants.JudgeMode.DEFAULT.getMode(), validator.syncAndValidateJudgeMode(problemOnly));
+        assertEquals(Constants.JudgeMode.DEFAULT.getMode(), problemOnly.getJudgeMode());
+    }
+
+    @Test
+    void problemEntityServiceUnifiesJudgeModeAcrossPersistenceAndTestcaseInit() {
+        ProblemEntityServiceImpl service = new ProblemEntityServiceImpl();
+        ProblemMapper problemMapper = mock(ProblemMapper.class);
+        ProblemCaseEntityService problemCaseEntityService = mock(ProblemCaseEntityService.class);
+        ProblemLanguageEntityService problemLanguageEntityService = mock(ProblemLanguageEntityService.class);
+        ProblemTagEntityService problemTagEntityService = mock(ProblemTagEntityService.class);
+        CodeTemplateEntityService codeTemplateEntityService = mock(CodeTemplateEntityService.class);
+        ApplicationContext applicationContext = mock(ApplicationContext.class);
+        ProblemEntityServiceImpl asyncDelegate = mock(ProblemEntityServiceImpl.class);
+
+        ReflectionTestUtils.setField(service, "problemMapper", problemMapper);
+        ReflectionTestUtils.setField(service, "problemCaseEntityService", problemCaseEntityService);
+        ReflectionTestUtils.setField(service, "problemLanguageEntityService", problemLanguageEntityService);
+        ReflectionTestUtils.setField(service, "problemTagEntityService", problemTagEntityService);
+        ReflectionTestUtils.setField(service, "codeTemplateEntityService", codeTemplateEntityService);
+        ReflectionTestUtils.setField(service, "applicationContext", applicationContext);
+
+        when(applicationContext.getBean(ProblemEntityServiceImpl.class)).thenReturn(asyncDelegate);
+        when(problemLanguageEntityService.saveOrUpdateBatch(anyList())).thenReturn(true);
+        when(problemCaseEntityService.saveOrUpdateBatch(anyList())).thenReturn(true);
+        when(problemMapper.selectCount(any())).thenReturn(0);
+        when(problemMapper.insert(any())).thenAnswer(inv -> {
+            Problem p = inv.getArgument(0);
+            p.setId(101L);
+            return 1;
+        });
+
+        // 1. Conflicting judgeMode between outer DTO and inner Problem must be rejected
+        ProblemDTO mismatch = new ProblemDTO()
+                .setJudgeMode(Constants.JudgeMode.DEFAULT.getMode())
+                .setProblem(new Problem()
+                        .setProblemId("P101")
+                        .setType(Constants.Contest.TYPE_ACM.getCode())
+                        .setJudgeMode(Constants.JudgeMode.MULTI_PASS.getMode()))
+                .setLanguages(Collections.emptyList())
+                .setIsUploadTestCase(true)
+                .setSamples(Collections.singletonList(new ProblemCase().setInput("1.in").setOutput("1.ans")));
+        assertThrows(RuntimeException.class, () -> service.adminAddProblem(mismatch));
+
+        // 2. When only problem.judgeMode="default" is set and dto.judgeMode is null, both persistence and testcase init must receive "default"
+        ProblemDTO problemOnlyDefault = new ProblemDTO()
+                .setJudgeMode(null)
+                .setProblem(new Problem()
+                        .setProblemId("P102")
+                        .setType(Constants.Contest.TYPE_ACM.getCode())
+                        .setJudgeMode(Constants.JudgeMode.DEFAULT.getMode())
+                        .setJudgeCaseMode(Constants.JudgeCaseMode.DEFAULT.getMode())
+                        .setSpjCode("unused")
+                        .setSpjLanguage("C++"))
+                .setLanguages(Collections.emptyList())
+                .setIsUploadTestCase(true)
+                .setUploadTestcaseDir("/tmp/up_102")
+                .setSamples(Collections.singletonList(new ProblemCase().setInput("1.in").setOutput("1.out")));
+
+        assertTrue(service.adminAddProblem(problemOnlyDefault));
+        assertEquals(Constants.JudgeMode.DEFAULT.getMode(), problemOnlyDefault.getProblem().getJudgeMode());
+        assertEquals(Constants.JudgeMode.DEFAULT.getMode(), problemOnlyDefault.getJudgeMode());
+        assertNull(problemOnlyDefault.getProblem().getSpjCode());
+        assertNull(problemOnlyDefault.getProblem().getSpjLanguage());
+        verify(asyncDelegate).initUploadTestCase(
+                eq(Constants.JudgeMode.DEFAULT.getMode()),
+                eq(Constants.JudgeCaseMode.DEFAULT.getMode()),
+                anyString(),
+                eq(101L),
+                eq("/tmp/up_102"),
+                anyList());
+
+        // Changing the mode must refresh the version and testcase metadata even without a client hint.
+        Problem savedProblem = new Problem().setId(101L)
+                .setJudgeMode(Constants.JudgeMode.DEFAULT.getMode())
+                .setCaseVersion("previous-version");
+        ProblemDTO dtoOnlyMultiPassUpdate = new ProblemDTO()
+                .setJudgeMode(Constants.JudgeMode.MULTI_PASS.getMode())
+                .setProblem(new Problem()
+                        .setId(101L)
+                        .setProblemId("P102")
+                        .setIsRemote(false)
+                        .setType(Constants.Contest.TYPE_ACM.getCode())
+                        .setJudgeMode(null)
+                        .setJudgeCaseMode(Constants.JudgeCaseMode.DEFAULT.getMode())
+                        .setIsFileIO(false))
+                .setLanguages(Collections.emptyList())
+                .setTags(Collections.emptyList())
+                .setCodeTemplates(Collections.emptyList())
+                .setIsUploadTestCase(true)
+                .setChangeModeCode(false)
+                .setSamples(Collections.singletonList(new ProblemCase().setId(1L).setInput("1.in").setOutput("1.ans")));
+        when(problemMapper.selectOne(any())).thenReturn(savedProblem);
+        when(problemMapper.updateById(any())).thenReturn(1);
+        when(problemTagEntityService.listByMap(any())).thenReturn(Collections.emptyList());
+        when(problemLanguageEntityService.listByMap(any())).thenReturn(Collections.emptyList());
+        when(codeTemplateEntityService.listByMap(any())).thenReturn(Collections.emptyList());
+        when(problemCaseEntityService.listByMap(any())).thenReturn(
+                Collections.singletonList(new ProblemCase().setId(1L).setInput("1.in").setOutput("1.ans")));
+
+        assertTrue(service.adminUpdateProblem(dtoOnlyMultiPassUpdate));
+        Problem updatedProblem = dtoOnlyMultiPassUpdate.getProblem();
+        assertEquals(Constants.JudgeMode.MULTI_PASS.getMode(), updatedProblem.getJudgeMode());
+        assertEquals(2, updatedProblem.getMaxPasses());
+        String multiPassVersion = updatedProblem.getCaseVersion();
+        assertNotEquals(savedProblem.getCaseVersion(), multiPassVersion);
+        verify(asyncDelegate).initUploadTestCase(
+                eq(Constants.JudgeMode.MULTI_PASS.getMode()),
+                eq(Constants.JudgeCaseMode.DEFAULT.getMode()),
+                eq(multiPassVersion),
+                eq(101L),
+                isNull(),
+                anyList());
+
+        savedProblem.setJudgeMode(updatedProblem.getJudgeMode()).setCaseVersion(multiPassVersion);
+        dtoOnlyMultiPassUpdate.setSamples(Collections.emptyList());
+        updatedProblem.setCaseVersion("stale-client-version");
+        assertTrue(service.adminUpdateProblem(dtoOnlyMultiPassUpdate));
+        assertEquals(multiPassVersion, updatedProblem.getCaseVersion());
+
+        updatedProblem.setSpjCode("changed validator");
+        assertTrue(service.adminUpdateProblem(dtoOnlyMultiPassUpdate));
+        String newCodeVersion = updatedProblem.getCaseVersion();
+        assertNotEquals(multiPassVersion, newCodeVersion);
+
+        savedProblem.setSpjCode(updatedProblem.getSpjCode()).setCaseVersion(newCodeVersion);
+        updatedProblem.setJudgeExtraFile("{\"helper.h\":\"updated\"}");
+        assertTrue(service.adminUpdateProblem(dtoOnlyMultiPassUpdate));
+        assertNotEquals(newCodeVersion, updatedProblem.getCaseVersion());
     }
 }

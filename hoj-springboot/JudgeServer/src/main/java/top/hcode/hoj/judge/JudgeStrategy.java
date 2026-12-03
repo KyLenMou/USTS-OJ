@@ -286,15 +286,14 @@ public class JudgeStrategy {
                         String msg = "Unsupported multi-pass validator language:" + problem.getSpjLanguage();
                         throw new SystemError(msg, msg, msg);
                     }
-                    programFilePath = Constants.JudgeDir.MULTI_PASS_WORKPLACE_DIR.getContent() + File.separator +
-                            problem.getId() + File.separator + languageConfig.getExeName();
+                    String multiPassDir = Compiler.getMultiPassValidatorDir(problem.getId(), currentVersion);
+                    programFilePath = multiPassDir + File.separator + languageConfig.getExeName();
 
-                    programVersionPath = Constants.JudgeDir.MULTI_PASS_WORKPLACE_DIR.getContent() + File.separator +
-                            problem.getId() + File.separator + "version";
+                    programVersionPath = multiPassDir + File.separator + "version";
 
                     if (!FileUtil.exist(programFilePath) || !FileUtil.exist(programVersionPath)) {
-                        boolean isCompileMultiPass = Compiler.compileMultiPass(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
-                                JudgeUtils.getProblemExtraFileMap(problem, "judge"));
+                        boolean isCompileMultiPass = Compiler.compileMultiPass(problem.getSpjCode(), problem.getId(), currentVersion,
+                                problem.getSpjLanguage(), JudgeUtils.getProblemExtraFileMap(problem, "judge"));
                         FileWriter fileWriter = new FileWriter(programVersionPath);
                         fileWriter.write(currentVersion);
                         return isCompileMultiPass;
@@ -304,8 +303,8 @@ public class JudgeStrategy {
                     String recordMultiPassVersion = multiPassVersionFileReader.readString();
 
                     if (!Objects.equals(currentVersion, recordMultiPassVersion)) {
-                        boolean isCompileMultiPass = Compiler.compileMultiPass(problem.getSpjCode(), problem.getId(), problem.getSpjLanguage(),
-                                JudgeUtils.getProblemExtraFileMap(problem, "judge"));
+                        boolean isCompileMultiPass = Compiler.compileMultiPass(problem.getSpjCode(), problem.getId(), currentVersion,
+                                problem.getSpjLanguage(), JudgeUtils.getProblemExtraFileMap(problem, "judge"));
                         FileWriter fileWriter = new FileWriter(programVersionPath);
                         fileWriter.write(currentVersion);
                         return isCompileMultiPass;

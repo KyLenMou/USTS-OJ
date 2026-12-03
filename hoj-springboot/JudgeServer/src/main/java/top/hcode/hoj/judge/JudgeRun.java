@@ -80,6 +80,10 @@ public class JudgeRun {
         LanguageConfig spjConfig = languageConfigLoader.getLanguageConfigByName("SPJ-" + problem.getSpjLanguage());
         LanguageConfig interactiveConfig = languageConfigLoader.getLanguageConfigByName("INTERACTIVE-" + problem.getSpjLanguage());
         LanguageConfig multiPassConfig = languageConfigLoader.getLanguageConfigByName("MULTIPASS-" + problem.getSpjLanguage());
+        String multiPassValidatorPath = judgeMode == Constants.JudgeMode.MULTI_PASS && multiPassConfig != null
+                ? Compiler.getMultiPassValidatorDir(problem.getId(), problem.getCaseVersion())
+                  + File.separator + multiPassConfig.getExeName()
+                : null;
 
         final AbstractJudge abstractJudge = getAbstractJudge(judgeMode);
 
@@ -99,6 +103,7 @@ public class JudgeRun {
                 .spjRunConfig(spjConfig)
                 .interactiveRunConfig(interactiveConfig)
                 .multiPassRunConfig(multiPassConfig)
+                .multiPassValidatorPath(multiPassValidatorPath)
                 .maxPasses(problem.getMaxPasses() != null ? problem.getMaxPasses() : 2)
                 .needUserOutputFile(getUserOutput)
                 .removeEOLBlank(problem.getIsRemoveEndBlank())

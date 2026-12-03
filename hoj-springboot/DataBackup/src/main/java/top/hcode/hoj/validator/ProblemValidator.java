@@ -6,6 +6,7 @@ import org.apache.shiro.SecurityUtils;
 import org.springframework.stereotype.Component;
 import top.hcode.hoj.common.exception.StatusFailException;
 import top.hcode.hoj.dao.user.UserInfoEntityService;
+import top.hcode.hoj.pojo.dto.ProblemDTO;
 import top.hcode.hoj.pojo.entity.problem.Problem;
 import top.hcode.hoj.pojo.entity.user.UserInfo;
 import top.hcode.hoj.shiro.AccountProfile;
@@ -67,6 +68,22 @@ public class ProblemValidator {
         if (problem.getStackLimit() <= 0) {
             throw new StatusFailException("题目的栈限制不能小于等于0！");
         }
+    }
+
+    public String syncAndValidateJudgeMode(ProblemDTO problemDto) throws StatusFailException {
+        if (problemDto == null || problemDto.getProblem() == null) {
+            throw new StatusFailException("题目的配置项不能为空！");
+        }
+        Problem problem = problemDto.getProblem();
+        String dtoMode = StrUtil.trimToNull(problemDto.getJudgeMode());
+        String problemMode = StrUtil.trimToNull(problem.getJudgeMode());
+        if (dtoMode != null && problemMode != null && !Objects.equals(dtoMode, problemMode)) {
+            throw new StatusFailException("题目的判题模式参数不一致！");
+        }
+        String effectiveMode = dtoMode != null ? dtoMode : problemMode;
+        problem.setJudgeMode(effectiveMode);
+        problemDto.setJudgeMode(effectiveMode);
+        return effectiveMode;
     }
 
     private void defaultValidate(Problem problem) throws StatusFailException {

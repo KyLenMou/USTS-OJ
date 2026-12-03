@@ -154,6 +154,7 @@ public class GroupProblemManager {
 
     public void addProblem(ProblemDTO problemDto) throws StatusForbiddenException, StatusNotFoundException, StatusFailException {
 
+        problemValidator.syncAndValidateJudgeMode(problemDto);
         problemValidator.validateGroupProblem(problemDto.getProblem());
 
         AccountProfile userRolesVo = (AccountProfile) SecurityUtils.getSubject().getPrincipal();
@@ -212,6 +213,7 @@ public class GroupProblemManager {
 
     public void updateProblem(ProblemDTO problemDto) throws StatusForbiddenException, StatusNotFoundException, StatusFailException {
 
+        problemValidator.syncAndValidateJudgeMode(problemDto);
         problemValidator.validateGroupProblemUpdate(problemDto.getProblem());
 
         AccountProfile userRolesVo = (AccountProfile) SecurityUtils.getSubject().getPrincipal();

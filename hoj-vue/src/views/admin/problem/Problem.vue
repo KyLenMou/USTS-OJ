@@ -930,6 +930,12 @@ import { mapGetters } from "vuex";
 import api from "@/common/api";
 import myMessage from "@/common/message";
 import { PROBLEM_LEVEL, JUDGE_CASE_MODE } from "@/common/constants";
+import {
+  normalizeExtraFile as normalizeExtraFileMap,
+  createSpjCompileSnapshot,
+  isSpjCompileSnapshotMatched,
+  hasSpjConfigChanged,
+} from "@/common/spjUtils";
 const Editor = () => import("@/components/admin/Editor.vue");
 const Accordion = () => import("@/components/admin/Accordion.vue");
 const AddExtraFile = () => import("@/components/admin/AddExtraFile.vue");
@@ -1042,6 +1048,7 @@ export default {
         spjLanguage: "",
         judgeExtraFile: "",
       },
+      spjCompiledRecord: null,
       addUserExtraFile: false,
       addJudgeExtraFile: false,
       userExtraFile: null,
@@ -1195,15 +1202,44 @@ export default {
 
     "problem.spjLanguage"(newVal) {
       if (this.allSpjLanguage.length && this.problem.judgeMode != "default") {
-        this.spjMode = this.allSpjLanguage.find((item) => {
+        let matched = this.allSpjLanguage.find((item) => {
           return item.name == this.problem.spjLanguage && item.isSpj == true;
-        })["contentType"];
+        });
+        if (matched) {
+          this.spjMode = matched["contentType"];
+        }
       }
+      this.syncSpjCompileState();
+    },
+    "problem.judgeMode"() {
+      this.syncSpjCompileState();
+    },
+    "problem.spjCode"() {
+      this.syncSpjCompileState();
+    },
+    judgeExtraFile: {
+      handler() {
+        this.syncSpjCompileState();
+      },
+      deep: true,
     },
   },
   methods: {
     init() {
       this.sampleIndex = 1;
+      this.addUserExtraFile = false;
+      this.addJudgeExtraFile = false;
+      this.userExtraFile = null;
+      this.judgeExtraFile = null;
+      this.loadingCompile = false;
+      this.spjCompiledRecord = null;
+      const spjRecord = {
+        spjCode: "",
+        spjLanguage: "",
+        judgeExtraFile: "",
+      };
+      this.spjRecord = spjRecord;
+      this.judgeModeRecord = "default";
       if (this.mode === "edit") {
         this.pid = this.$route.params.problemId;
         this.backPath = this.$route.query.back;
@@ -1213,6 +1249,9 @@ export default {
           "admin-edit-contest-problem": "admin_getContestProblem",
         }[this.routeName];
         api[funcName](this.pid).then((problemRes) => {
+          if (this.spjRecord !== spjRecord) {
+            return;
+          }
           let data = problemRes.data.data;
           data.spjCompileOk = false;
           data.uploadTestcaseDir = "";
@@ -1402,16 +1441,16 @@ export default {
     },
 
     normalizeExtraFile(extraFile) {
-      if (!extraFile || Object.keys(extraFile).length === 0) {
-        return "";
-      }
-      const sorted = {};
-      Object.keys(extraFile)
-        .sort()
-        .forEach((key) => {
-          sorted[key] = extraFile[key];
-        });
-      return JSON.stringify(sorted);
+      return normalizeExtraFileMap(extraFile);
+    },
+
+    syncSpjCompileState() {
+      this.problem.spjCompileOk = isSpjCompileSnapshotMatched(
+        this.spjCompiledRecord,
+        this.problem,
+        this.judgeExtraFile
+      );
+      return this.problem.spjCompileOk;
     },
 
     deleteFile(type, name) {
@@ -1419,7 +1458,7 @@ export default {
         this.$delete(this.userExtraFile, name);
       } else {
         this.$delete(this.judgeExtraFile, name);
-        this.problem.spjCompileOk = false;
+        this.syncSpjCompileState();
       }
     },
 
@@ -1434,13 +1473,13 @@ export default {
         this.userExtraFile[name] = content;
       } else {
         if (oldname && oldname != name) {
-          this.$delete(this.judgeExtraFile, name);
+          this.$delete(this.judgeExtraFile, oldname);
         }
         if (!this.judgeExtraFile) {
           this.judgeExtraFile = {};
         }
         this.judgeExtraFile[name] = content;
-        this.problem.spjCompileOk = false;
+        this.syncSpjCompileState();
       }
     },
 
@@ -1539,11 +1578,18 @@ export default {
     },
 
     compileSPJ() {
+      const spjRecord = this.spjRecord;
+      const compiledSnapshot = createSpjCompileSnapshot(
+        this.problem,
+        this.judgeExtraFile
+      );
       let data = {
         pid: this.problem.id,
-        code: this.problem.spjCode,
-        language: this.problem.spjLanguage,
-        extraFiles: this.judgeExtraFile,
+        code: compiledSnapshot.spjCode,
+        language: compiledSnapshot.spjLanguage,
+        extraFiles: this.judgeExtraFile
+          ? Object.assign({}, this.judgeExtraFile)
+          : this.judgeExtraFile,
       };
       this.loadingCompile = true;
       let apiMethodName = "compileSPJ";
@@ -1554,13 +1600,22 @@ export default {
       }
       api[apiMethodName](data).then(
           (res) => {
+            if (this.spjRecord !== spjRecord) {
+              return;
+            }
             this.loadingCompile = false;
-            this.problem.spjCompileOk = true;
-            this.error.spj = "";
+            this.spjCompiledRecord = compiledSnapshot;
+            if (this.syncSpjCompileState()) {
+              this.error.spj = "";
+            }
             myMessage.success(this.$i18n.t("m.Compiled_Successfully"));
           },
           (err) => {
+            if (this.spjRecord !== spjRecord) {
+              return;
+            }
             this.loadingCompile = false;
+            this.spjCompiledRecord = null;
             this.problem.spjCompileOk = false;
             const h = this.$createElement;
             this.$msgbox({
@@ -1787,12 +1842,14 @@ export default {
         this.problem.isFileIO = false;
         myMessage.warning(this.$i18n.t("m.Multi_Pass_File_IO_Conflict"));
       }
-      let isChangeModeCode =
-          this.spjRecord.spjLanguage != this.problem.spjLanguage ||
-          this.spjRecord.spjCode != this.problem.spjCode ||
-          this.spjRecord.judgeExtraFile !=
-              this.normalizeExtraFile(this.judgeExtraFile) ||
-          this.judgeModeRecord != this.problem.judgeMode;
+      this.error.spj = "";
+      let isChangeModeCode = hasSpjConfigChanged(
+          this.spjRecord,
+          this.judgeModeRecord,
+          this.problem,
+          this.judgeExtraFile
+      );
+      let isCompiledOk = this.syncSpjCompileState();
       if (!this.problem.isRemote) {
         if (this.problem.judgeMode != "default") {
           if (!this.problem.spjCode) {
@@ -1800,8 +1857,7 @@ export default {
                 this.$i18n.t("m.Spj_Or_Interactive_Code") +
                 " " +
                 this.$i18n.t("m.is_required");
-            myMessage.error(this.error.spj);
-          } else if (!this.problem.spjCompileOk && isChangeModeCode) {
+          } else if (isChangeModeCode && !isCompiledOk) {
             this.error.spj = this.$i18n.t(
                 "m.Spj_Or_Interactive_Code_not_Compile_Success"
             );
@@ -1886,15 +1942,7 @@ export default {
       }
       let problemDto = {}; // 上传给后台的数据
       if (!this.problem.isRemote) {
-        if (this.problem.judgeMode != "default") {
-          if (isChangeModeCode) {
-            problemDto["changeModeCode"] = true;
-          }
-        } else {
-          // 原本是spj、交互或multi-pass，但现在切换回default
-          if (this.spjRecord.spjCode || this.judgeModeRecord != "default") {
-            problemDto["changeModeCode"] = true;
-          }
+        if (this.problem.judgeMode == "default") {
           this.problem.spjCode = null;
           this.problem.spjLanguage = null;
         }

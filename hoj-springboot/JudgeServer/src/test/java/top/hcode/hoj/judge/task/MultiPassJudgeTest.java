@@ -71,6 +71,11 @@ public class MultiPassJudgeTest {
     }
 
     private JSONArray validatorResult(String originalStatus, int exitStatus, String nextPassInId, String feedbackOutId, String judgeMsg, String stderr) {
+        return validatorResult(originalStatus, exitStatus, nextPassInId, feedbackOutId, judgeMsg, null, stderr);
+    }
+
+    private JSONArray validatorResult(String originalStatus, int exitStatus, String nextPassInId, String feedbackOutId,
+                                      String judgeMsg, String teamMsg, String stderr) {
         JSONObject obj = new JSONObject();
         obj.set("originalStatus", originalStatus);
         obj.set("status", SandboxRun.RESULT_MAP_STATUS.get(originalStatus));
@@ -78,6 +83,9 @@ public class MultiPassJudgeTest {
         JSONObject files = new JSONObject();
         if (judgeMsg != null) {
             files.set("judgemessage.txt", judgeMsg);
+        }
+        if (teamMsg != null) {
+            files.set("teammessage.txt", teamMsg);
         }
         if (stderr != null) {
             files.set("stderr", stderr);
@@ -95,41 +103,63 @@ public class MultiPassJudgeTest {
     }
 
     /**
-     * 场景 1：标准 2 轮 Run-Twice（AC 与 WA）
+     * 场景 1：标准 2 轮 Run-Twice（AC 与 WA），并验证裁判专用反馈与 stderr 不泄露到选手结果
      */
     @Test
     public void test1_standardRunTwiceAcAndWa() throws SystemError {
-        // 1A: AC
+        // 1A: AC with judge-only message & stderr (must NOT leak to errMsg)
         RecordingSandboxClient acClient = new RecordingSandboxClient();
         acClient.enqueueUser(userResult("Accepted", 0, 120, 4096, "u_out_1"));
         acClient.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "next_1", "fb_1", null, null));
         acClient.enqueueUser(userResult("Accepted", 0, 250, 8192, "u_out_2"));
-        acClient.enqueueValidator(validatorResult("Nonzero Exit Status", 42, null, "fb_2", "all good", null));
+        acClient.enqueueValidator(validatorResult("Nonzero Exit Status", 42, null, "fb_2", "all good (secret ans=42)", null, "validator debug stderr"));
+
+        JudgeGlobalDTO versionedDto = createJudgeGlobalDTO(2);
+        versionedDto.setMultiPassValidatorPath("/judge/multi_pass/1001/1733200001/validator");
 
         MultiPassJudge judge = new MultiPassJudge(acClient);
-        JSONObject acRes = judge.judge(createJudgeDTO(), createJudgeGlobalDTO(2));
+        JSONObject acRes = judge.judge(createJudgeDTO(), versionedDto);
 
         assertEquals(Constants.Judge.STATUS_ACCEPTED.getStatus(), acRes.getInt("status"));
+        assertNull(acRes.getStr("errMsg"));
         assertEquals(250L, acRes.getLong("time"));
         assertEquals(8192L, acRes.getLong("memory"));
         assertEquals(2, acClient.userCalls);
         assertEquals(2, acClient.validatorCalls);
         assertNull(acClient.userNextPassInArgs.get(0));
         assertEquals("next_1", acClient.userNextPassInArgs.get(1));
+        assertEquals("/judge/multi_pass/1001/1733200001/validator", acClient.validatorExeSrcArgs.get(0));
+        assertEquals("/judge/multi_pass/1001/1733200001/validator", acClient.validatorExeSrcArgs.get(1));
 
-        // 1B: WA on Pass 2 with judgemessage.txt
+        // 1B: WA on Pass 2 with judgemessage.txt + stderr, no teammessage.txt (must NOT leak answer/stderr)
         RecordingSandboxClient waClient = new RecordingSandboxClient();
         waClient.enqueueUser(userResult("Accepted", 0, 100, 4096, "wa_u_1"));
         waClient.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "wa_next_1", "wa_fb_1", null, null));
         waClient.enqueueUser(userResult("Accepted", 0, 180, 6144, "wa_u_2"));
-        waClient.enqueueValidator(validatorResult("Nonzero Exit Status", 43, null, "wa_fb_2", "Decoded array mismatch at index 3", null));
+        waClient.enqueueValidator(validatorResult("Nonzero Exit Status", 43, null, "wa_fb_2",
+                "Decoded array mismatch at index 3: expected 99 got 10", null, "stderr hidden case detail"));
 
         MultiPassJudge waJudge = new MultiPassJudge(waClient);
         JSONObject waRes = waJudge.judge(createJudgeDTO(), createJudgeGlobalDTO(2));
 
         assertEquals(Constants.Judge.STATUS_WRONG_ANSWER.getStatus(), waRes.getInt("status"));
-        assertTrue(waRes.getStr("errMsg").contains("[Pass 2]"));
-        assertTrue(waRes.getStr("errMsg").contains("Decoded array mismatch at index 3"));
+        assertEquals("[Pass 2] Wrong Answer", waRes.getStr("errMsg"));
+        assertFalse(waRes.getStr("errMsg").contains("expected 99"));
+        assertFalse(waRes.getStr("errMsg").contains("hidden case detail"));
+
+        // 1C: WA with explicit contestant-facing teammessage.txt surfaces ONLY teammessage.txt
+        RecordingSandboxClient teamWaClient = new RecordingSandboxClient();
+        teamWaClient.enqueueUser(userResult("Accepted", 0, 100, 4096, "twa_u_1"));
+        teamWaClient.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "twa_next_1", "twa_fb_1", null, null));
+        teamWaClient.enqueueUser(userResult("Accepted", 0, 150, 4096, "twa_u_2"));
+        teamWaClient.enqueueValidator(validatorResult("Nonzero Exit Status", 43, null, "twa_fb_2",
+                "SECRET_EXPECTED=123", "Invalid permutation size", "SECRET_TRACE"));
+
+        JSONObject teamWaRes = new MultiPassJudge(teamWaClient).judge(createJudgeDTO(), createJudgeGlobalDTO(2));
+        assertEquals(Constants.Judge.STATUS_WRONG_ANSWER.getStatus(), teamWaRes.getInt("status"));
+        assertEquals("[Pass 2] Invalid permutation size", teamWaRes.getStr("errMsg"));
+        assertFalse(teamWaRes.getStr("errMsg").contains("SECRET_EXPECTED"));
+        assertFalse(teamWaRes.getStr("errMsg").contains("SECRET_TRACE"));
     }
 
     /**
@@ -143,12 +173,13 @@ public class MultiPassJudgeTest {
         client.enqueueUser(userResult("Accepted", 0, 200, 5000, "u2"));
         client.enqueueValidator(validatorResult("Nonzero Exit Status", 42, "next2", "fb2", null, null));
         client.enqueueUser(userResult("Accepted", 0, 150, 4000, "u3"));
-        client.enqueueValidator(validatorResult("Nonzero Exit Status", 42, null, "fb3", "3-pass AC", null));
+        client.enqueueValidator(validatorResult("Nonzero Exit Status", 42, null, "fb3", "3-pass AC", "Completed in 3 passes", null));
 
         MultiPassJudge judge = new MultiPassJudge(client);
         JSONObject res = judge.judge(createJudgeDTO(), createJudgeGlobalDTO(5));
 
         assertEquals(Constants.Judge.STATUS_ACCEPTED.getStatus(), res.getInt("status"));
+        assertEquals("[Pass 3] Completed in 3 passes", res.getStr("errMsg"));
         assertEquals(3, client.userCalls);
         assertEquals(3, client.validatorCalls);
         assertNull(client.validatorFeedbackInArgs.get(0));
@@ -167,6 +198,10 @@ public class MultiPassJudgeTest {
         int execIdx = SandboxRun.MP_WRAPPER_SCRIPT.indexOf("\"$1\" \"$2\" \"$3\" /w/feedback/ < \"$4\"");
         assertTrue(rmIdx > 0, "MP_WRAPPER_SCRIPT must contain rm -f /w/feedback/nextpass.in");
         assertTrue(execIdx > rmIdx, "rm -f /w/feedback/nextpass.in must execute before validator invocation");
+        assertTrue(SandboxRun.MP_WRAPPER_SCRIPT.contains("teammessage.txt"),
+                "MP_WRAPPER_SCRIPT must export teammessage.txt if present");
+        assertFalse(SandboxRun.MP_WRAPPER_SCRIPT.contains("rm -f /w/feedback/judgemessage.txt"),
+                "MP_WRAPPER_SCRIPT must preserve judgemessage.txt across passes per ICPC 2025-09 spec");
 
         RecordingSandboxClient client = new RecordingSandboxClient();
         client.enqueueUser(userResult("Accepted", 0, 50, 2048, "u1"));
@@ -268,6 +303,8 @@ public class MultiPassJudgeTest {
             JSONObject res = new MultiPassJudge(client).judge(createJudgeDTO(), createJudgeGlobalDTO(2));
             assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), res.getInt("status"),
                     "Expected SE for validator status=" + origStatus + ", exitCode=" + exitCode);
+            assertFalse(res.getStr("errMsg").contains("validator crash"),
+                    "Validator stderr diagnostics must not leak into user-visible errMsg");
         }
     }
 
@@ -381,6 +418,7 @@ public class MultiPassJudgeTest {
         assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), res.getInt("status"));
         assertTrue(res.getStr("errMsg").contains("[Pass 1]"));
         assertTrue(res.getStr("errMsg").contains("nextpass.in"));
+        assertFalse(res.getStr("errMsg").contains("buggy validator"));
         assertEquals(1, client.userCalls);
         assertEquals(1, client.validatorCalls);
         assertAllDeletedExactlyOnce(client.deleteCounts, "bad_u1", "illegal_next_1", "bad_fb_1");
@@ -400,6 +438,7 @@ public class MultiPassJudgeTest {
         final Queue<JSONArray> validatorQueue = new ArrayDeque<>();
         final List<String> userNextPassInArgs = new ArrayList<>();
         final List<String> validatorFeedbackInArgs = new ArrayList<>();
+        final List<String> validatorExeSrcArgs = new ArrayList<>();
         final Map<String, AtomicInteger> deleteCounts = new LinkedHashMap<>();
         int userCalls = 0;
         int validatorCalls = 0;
@@ -427,6 +466,7 @@ public class MultiPassJudgeTest {
                                           String testCaseInputPath, String nextPassInFileId, String testCaseOutputPath,
                                           String userOutFileId, String feedbackTarFileId) throws SystemError {
             validatorCalls++;
+            validatorExeSrcArgs.add(validatorExeSrc);
             validatorFeedbackInArgs.add(feedbackTarFileId);
             if (validatorCalls == throwOnValidatorCall) {
                 throw new SystemError("Simulated sandbox failure", null, "connection reset");

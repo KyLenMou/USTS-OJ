@@ -95,6 +95,9 @@ public class SandboxRun {
             "if [ -f /w/feedback/judgemessage.txt ]; then\n" +
             "    cp /w/feedback/judgemessage.txt /w/judgemessage.txt\n" +
             "fi\n" +
+            "if [ -f /w/feedback/teammessage.txt ]; then\n" +
+            "    cp /w/feedback/teammessage.txt /w/teammessage.txt\n" +
+            "fi\n" +
             "tar -cf /w/feedback_out.tar -C /w/feedback .\n" +
             "exit $rc\n";
 
@@ -846,7 +849,7 @@ public class SandboxRun {
         }
         cmd.set("copyIn", copyIn);
 
-        cmd.set("copyOut", new JSONArray().put("stdout").put("stderr").put("judgemessage.txt?"));
+        cmd.set("copyOut", new JSONArray().put("stdout").put("stderr").put("judgemessage.txt?").put("teammessage.txt?"));
         cmd.set("copyOutCached", new JSONArray().put("nextpass.in?").put("feedback_out.tar?"));
         cmd.set("copyOutMax", 64 * 1024 * 1024L);
 

@@ -143,8 +143,49 @@ public class Compiler {
         return true;
     }
 
+    /**
+     * 预检 Multi-Pass Output Validator 代码能否通过编译（仅在沙箱临时环境编译，不落盘覆盖正式评测产物）。
+     */
     public static Boolean compileMultiPass(String code, Long pid, String language, HashMap<String, String> extraFiles) throws SystemError {
+        return compileMultiPassInternal(code, language, extraFiles, false, null);
+    }
 
+    /**
+     * 正式评测编译 Multi-Pass Output Validator，按题目与数据版本写入独立目录，避免预检或跨版本竞态覆盖。
+     */
+    public static Boolean compileMultiPass(String code, Long pid, String caseVersion, String language, HashMap<String, String> extraFiles) throws SystemError {
+        boolean copyOutExe = pid != null;
+        String copyOutDir = copyOutExe ? getMultiPassValidatorDir(pid, caseVersion) : null;
+        synchronized (getExtraProgramCompileLock(pid)) {
+            return compileMultiPassInternal(code, language, extraFiles, copyOutExe, copyOutDir);
+        }
+    }
+
+    public static String getMultiPassValidatorDir(Long pid, String caseVersion) {
+        return Constants.JudgeDir.MULTI_PASS_WORKPLACE_DIR.getContent()
+                + File.separator + pid
+                + File.separator + sanitizeVersionToken(caseVersion);
+    }
+
+    static String sanitizeVersionToken(String caseVersion) {
+        if (StringUtils.isEmpty(caseVersion)) {
+            return "default";
+        }
+        if (caseVersion.matches("^[a-zA-Z0-9_-]{1,64}$")) {
+            return caseVersion;
+        }
+        String safe = caseVersion.replaceAll("[^a-zA-Z0-9_-]", "_");
+        if (safe.length() > 48) {
+            safe = safe.substring(0, 48);
+        }
+        return "v_" + safe + "_" + Integer.toHexString(caseVersion.hashCode());
+    }
+
+    private static Boolean compileMultiPassInternal(String code,
+                                                    String language,
+                                                    HashMap<String, String> extraFiles,
+                                                    boolean copyOutExe,
+                                                    String copyOutDir) throws SystemError {
         LanguageConfigLoader languageConfigLoader = SpringUtil.getBean(LanguageConfigLoader.class);
         LanguageConfig languageConfig = languageConfigLoader.getLanguageConfigByName("MULTIPASS-" + language);
 
@@ -153,25 +194,20 @@ public class Compiler {
             throw new SystemError(msg, msg, msg);
         }
 
-        boolean copyOutExe = pid != null;
-
-        JSONArray res;
-        synchronized (getExtraProgramCompileLock(pid)) {
-            res = SandboxRun.compile(languageConfig.getMaxCpuTime(),
-                    languageConfig.getMaxRealTime(),
-                    languageConfig.getMaxMemory(),
-                    256 * 1024 * 1024L,
-                    languageConfig.getSrcName(),
-                    languageConfig.getExeName(),
-                    parseCompileCommand(languageConfig.getCompileCommand()),
-                    languageConfig.getCompileEnvs(),
-                    code,
-                    extraFiles,
-                    false,
-                    copyOutExe,
-                    Constants.JudgeDir.MULTI_PASS_WORKPLACE_DIR.getContent() + File.separator + pid
-            );
-        }
+        JSONArray res = SandboxRun.compile(languageConfig.getMaxCpuTime(),
+                languageConfig.getMaxRealTime(),
+                languageConfig.getMaxMemory(),
+                256 * 1024 * 1024L,
+                languageConfig.getSrcName(),
+                languageConfig.getExeName(),
+                parseCompileCommand(languageConfig.getCompileCommand()),
+                languageConfig.getCompileEnvs(),
+                code,
+                extraFiles,
+                false,
+                copyOutExe,
+                copyOutDir
+        );
         JSONObject compileResult = (JSONObject) res.get(0);
         if (compileResult.getInt("status").intValue() != Constants.Judge.STATUS_ACCEPTED.getStatus()) {
             throw new SystemError("Multi-Pass Validator Code Compile Error.", ((JSONObject) compileResult.get("files")).getStr("stdout"),

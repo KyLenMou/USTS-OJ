@@ -137,6 +137,7 @@ public class AdminProblemManager {
 
     public void addProblem(ProblemDTO problemDto) throws StatusFailException {
 
+        problemValidator.syncAndValidateJudgeMode(problemDto);
         problemValidator.validateProblem(problemDto.getProblem());
 
         QueryWrapper<Problem> queryWrapper = new QueryWrapper<>();
@@ -156,6 +157,7 @@ public class AdminProblemManager {
     @Transactional(rollbackFor = Exception.class)
     public void updateProblem(ProblemDTO problemDto) throws StatusForbiddenException, StatusFailException {
 
+        problemValidator.syncAndValidateJudgeMode(problemDto);
         problemValidator.validateProblemUpdate(problemDto.getProblem());
 
         // 获取当前登录的用户

@@ -2,11 +2,13 @@ package top.hcode.hoj.judge.task;
 
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import top.hcode.hoj.common.exception.SystemError;
 import top.hcode.hoj.judge.AbstractJudge;
+import top.hcode.hoj.judge.Compiler;
 import top.hcode.hoj.judge.SandboxRun;
 import top.hcode.hoj.judge.entity.JudgeDTO;
 import top.hcode.hoj.judge.entity.JudgeGlobalDTO;
@@ -21,6 +23,7 @@ import java.util.Objects;
  * 符合 ICPC / DOMjudge Multi-Pass 标准的通信题评测机。
  * 支持固定 2 轮 Run-Twice 以及 k >= 2 轮（上限 16）动态多轮评测。
  */
+@Slf4j(topic = "hoj")
 @Component
 public class MultiPassJudge extends AbstractJudge {
 
@@ -54,9 +57,10 @@ public class MultiPassJudge extends AbstractJudge {
         }
 
         String validatorExeName = multiPassRunConfig.getExeName();
-        String validatorExeSrc = Constants.JudgeDir.MULTI_PASS_WORKPLACE_DIR.getContent()
-                + File.separator + judgeGlobalDTO.getProblemId()
-                + File.separator + validatorExeName;
+        String validatorExeSrc = !StringUtils.isEmpty(judgeGlobalDTO.getMultiPassValidatorPath())
+                ? judgeGlobalDTO.getMultiPassValidatorPath()
+                : Compiler.getMultiPassValidatorDir(judgeGlobalDTO.getProblemId(), null)
+                  + File.separator + validatorExeName;
 
         long maxTime = 0L;
         long maxMemory = 0L;
@@ -107,54 +111,50 @@ public class MultiPassJudge extends AbstractJudge {
 
                     JSONObject valFiles = valRes.getJSONObject("files");
                     String judgeMessage = valFiles != null ? valFiles.getStr("judgemessage.txt") : null;
+                    String teamMessage = valFiles != null ? valFiles.getStr("teammessage.txt") : null;
                     String valStderr = valFiles != null ? valFiles.getStr("stderr") : null;
 
                     String valOriginalStatus = valRes.getStr("originalStatus");
                     Integer exitStatus = valRes.getInt("exitStatus");
 
-                    // 4. 严格按 DOMjudge 协议解析 Validator 结果
+                    // 4. 严格按 DOMjudge 协议解析 Validator 结果（judgemessage.txt 与 stderr 仅用于服务端裁判日志，不进入选手可见 errMsg/user_output）
                     if (!"Nonzero Exit Status".equals(valOriginalStatus)) {
-                        StringBuilder sb = new StringBuilder();
-                        sb.append(String.format("[Pass %d] Validator abnormal status: %s, exitCode: %s",
-                                pass, valOriginalStatus, exitStatus));
-                        if (!StringUtils.isEmpty(valStderr)) {
-                            sb.append("\n").append(valStderr);
-                        }
-                        return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory, sb.toString());
+                        logJudgeDiagnostics(judgeGlobalDTO.getProblemId(), pass,
+                                "ABNORMAL_STATUS(" + valOriginalStatus + ")", judgeMessage, valStderr);
+                        return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory,
+                                String.format("[Pass %d] Validator abnormal status: %s, exitCode: %s",
+                                        pass, valOriginalStatus, exitStatus));
                     }
 
                     // 协议规定：只要产出 nextpass.in 但退出码不是 42，均视为 Judge Error / SE
                     if (!StringUtils.isEmpty(newNextInId) && !Objects.equals(exitStatus, VALIDATOR_EXIT_AC)) {
-                        StringBuilder sb = new StringBuilder();
-                        sb.append(String.format("[Pass %d] Validator created nextpass.in with unexpected exit code: %s (expected %d)",
-                                pass, exitStatus, VALIDATOR_EXIT_AC));
-                        if (!StringUtils.isEmpty(valStderr)) {
-                            sb.append("\n").append(valStderr);
-                        }
-                        return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory, sb.toString());
+                        logJudgeDiagnostics(judgeGlobalDTO.getProblemId(), pass,
+                                "NEXTPASS_WITH_NON42(" + exitStatus + ")", judgeMessage, valStderr);
+                        return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory,
+                                String.format("[Pass %d] Validator created nextpass.in with unexpected exit code: %s (expected %d)",
+                                        pass, exitStatus, VALIDATOR_EXIT_AC));
                     }
 
                     if (exitStatus != null && exitStatus == VALIDATOR_EXIT_WA) {
-                        String feedback = !StringUtils.isEmpty(judgeMessage) ? judgeMessage : valStderr;
-                        String msg = !StringUtils.isEmpty(feedback)
-                                ? String.format("[Pass %d] %s", pass, feedback.trim())
+                        logJudgeDiagnostics(judgeGlobalDTO.getProblemId(), pass, "WA", judgeMessage, valStderr);
+                        String msg = !StringUtils.isEmpty(teamMessage)
+                                ? String.format("[Pass %d] %s", pass, teamMessage.trim())
                                 : String.format("[Pass %d] Wrong Answer", pass);
                         return buildResult(Constants.Judge.STATUS_WRONG_ANSWER.getStatus(), maxTime, maxMemory, msg);
                     }
 
                     if (exitStatus == null || exitStatus != VALIDATOR_EXIT_AC) {
-                        StringBuilder sb = new StringBuilder();
-                        sb.append(String.format("[Pass %d] Unexpected validator exit code: %s", pass, exitStatus));
-                        if (!StringUtils.isEmpty(valStderr)) {
-                            sb.append("\n").append(valStderr);
-                        }
-                        return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory, sb.toString());
+                        logJudgeDiagnostics(judgeGlobalDTO.getProblemId(), pass,
+                                "UNEXPECTED_EXIT(" + exitStatus + ")", judgeMessage, valStderr);
+                        return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory,
+                                String.format("[Pass %d] Unexpected validator exit code: %s", pass, exitStatus));
                     }
 
                     // exitStatus == 42 且无 nextpass.in => 最终 AC
                     if (StringUtils.isEmpty(newNextInId)) {
-                        String msg = !StringUtils.isEmpty(judgeMessage)
-                                ? String.format("[Pass %d] %s", pass, judgeMessage.trim())
+                        logJudgeDiagnostics(judgeGlobalDTO.getProblemId(), pass, "AC", judgeMessage, valStderr);
+                        String msg = !StringUtils.isEmpty(teamMessage)
+                                ? String.format("[Pass %d] %s", pass, teamMessage.trim())
                                 : null;
                         return buildResult(Constants.Judge.STATUS_ACCEPTED.getStatus(), maxTime, maxMemory, msg);
                     }
@@ -236,6 +236,21 @@ public class MultiPassJudge extends AbstractJudge {
             errMsg = String.format("[Pass %d] %s", pass, passResult.getOriginalStatus());
         }
         return buildResult(finalStatus, maxTime, maxMemory, errMsg);
+    }
+
+    private void logJudgeDiagnostics(Long problemId, int pass, String outcome, String judgeMessage, String valStderr) {
+        if (!StringUtils.isEmpty(judgeMessage) || !StringUtils.isEmpty(valStderr)) {
+            log.info("[MultiPass] problemId={}, pass={}, outcome={}, judgeMessage={}, validatorStderr={}",
+                    problemId, pass, outcome, truncateForLog(judgeMessage), truncateForLog(valStderr));
+        }
+    }
+
+    private String truncateForLog(String text) {
+        if (StringUtils.isEmpty(text)) {
+            return "";
+        }
+        String trimmed = text.trim();
+        return trimmed.length() > 1024 ? trimmed.substring(0, 1024) + "...(truncated)" : trimmed;
     }
 
     private int normalizeMaxPasses(Integer maxPasses) {
