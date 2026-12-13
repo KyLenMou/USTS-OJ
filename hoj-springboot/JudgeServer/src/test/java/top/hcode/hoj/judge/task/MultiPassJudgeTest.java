@@ -630,17 +630,30 @@ public class MultiPassJudgeTest {
     }
 
     @Test
-    public void interactiveWallClockTimeoutIsSystemError() throws SystemError {
-        InteractiveStubClient sandbox = new InteractiveStubClient();
-        sandbox.enqueuePair(
+    public void interactiveWallClockTimeoutDistinguishesUserTleAndValidatorSe() throws SystemError {
+        // 选手忘记 flush / sleep / 与裁判互等死锁：选手未正常退出即触发墙钟超时，判 TLE
+        InteractiveStubClient deadlockSandbox = new InteractiveStubClient();
+        deadlockSandbox.enqueuePair(
                 userResult("Signalled", 9, 2, 2048, null).getJSONObject(0).set("interactionTimedOut", true),
                 validatorResult("Nonzero Exit Status", 42, null, "timeout-fb", null, null)
                         .getJSONObject(0).set("interactionTimedOut", true)
         );
-        JSONObject result = judgeInteractive(sandbox);
-        assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), result.getInt("status"));
-        assertTrue(result.getStr("errMsg").contains("Interaction exceeded the wall-clock limit"));
-        assertTrue(sandbox.deletedFiles.contains("timeout-fb"));
+        JSONObject deadlockResult = judgeInteractive(deadlockSandbox);
+        assertEquals(Constants.Judge.STATUS_TIME_LIMIT_EXCEEDED.getStatus(), deadlockResult.getInt("status"));
+        assertTrue(deadlockResult.getStr("errMsg").contains("Time Limit Exceeded"));
+        assertTrue(deadlockSandbox.deletedFiles.contains("timeout-fb"));
+
+        // 选手已正常退出，仅裁判自身卡死直到墙钟超时：判 SE
+        InteractiveStubClient validatorHangSandbox = new InteractiveStubClient();
+        validatorHangSandbox.enqueuePair(
+                userResult("Accepted", 0, 20, 2048, null).getJSONObject(0),
+                validatorResult("Signalled", 9, null, "val-timeout-fb", null, null)
+                        .getJSONObject(0).set("interactionTimedOut", true)
+        );
+        JSONObject validatorHangResult = judgeInteractive(validatorHangSandbox);
+        assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), validatorHangResult.getInt("status"));
+        assertTrue(validatorHangResult.getStr("errMsg").contains("Validator exceeded the wall-clock limit"));
+        assertTrue(validatorHangSandbox.deletedFiles.contains("val-timeout-fb"));
     }
 
     private JSONObject judgeInteractive(InteractiveStubClient sandbox) throws SystemError {

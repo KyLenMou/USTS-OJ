@@ -283,14 +283,20 @@ public class MultiPassJudge extends AbstractJudge {
             return buildResult(Constants.Judge.STATUS_RUNTIME_ERROR.getStatus(), maxTime, maxMemory,
                     String.format("[Pass %d] The output character length of the program exceeds the limit", pass));
         }
-        if (!Boolean.TRUE.equals(userRes.getBool("interactionTimedOut"))) {
-            JSONObject userFailure = checkUserPassFailure(pass, passResult, judgeGlobalDTO, maxTime, maxMemory);
-            if (userFailure != null || !validatorTimedOut) {
-                return userFailure;
-            }
+        boolean userTimedOut = Boolean.TRUE.equals(userRes.getBool("interactionTimedOut"));
+        if (userTimedOut) {
+            return buildResult(Constants.Judge.STATUS_TIME_LIMIT_EXCEEDED.getStatus(), maxTime, maxMemory,
+                    String.format("[Pass %d] Time Limit Exceeded (Interaction wall-clock limit exceeded)", pass));
         }
-        return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory,
-                String.format("[Pass %d] Interaction exceeded the wall-clock limit.", pass));
+        JSONObject userFailure = checkUserPassFailure(pass, passResult, judgeGlobalDTO, maxTime, maxMemory);
+        if (userFailure != null) {
+            return userFailure;
+        }
+        if (validatorTimedOut) {
+            return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory,
+                    String.format("[Pass %d] Validator exceeded the wall-clock limit.", pass));
+        }
+        return null;
     }
 
     private JSONObject checkUserPassFailure(int pass,

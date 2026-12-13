@@ -906,7 +906,8 @@ public class SandboxRun {
                                                     String testCaseOutputPath,
                                                     String feedbackTarFileId) throws SystemError {
         long effectivePipeMax = Math.max(maxOutputSize != null ? maxOutputSize : 0L, STDIO_SIZE_MB * 1024 * 1024L);
-        long interactionLimit = Math.max(TIME_LIMIT_MS * 3L, testTime * 6L) * 1_000_000L;
+        long interactionLimitMs = Math.max(testTime * 3L + 3000L, 6000L);
+        long interactionLimit = interactionLimitMs * 1_000_000L;
 
         // cmd[0]: 选手程序
         JSONObject userCmd = new JSONObject();
@@ -959,7 +960,7 @@ public class SandboxRun {
         valFiles.put(valStderr);
         valCmd.set("files", JSONUtil.parseArray(valFiles.toString().replace("{}", "null"), false));
 
-        long valCpuMs = Math.max(TIME_LIMIT_MS, testTime * 2);
+        long valCpuMs = Math.max(testTime * 2L, 3000L);
         valCmd.set("cpuLimit", valCpuMs * 1_000_000L);
         valCmd.set("clockLimit", interactionLimit + 1_000_000_000L);
         valCmd.set("memoryLimit", Math.max(MEMORY_LIMIT_MB, (maxMemory + 100) * 2) * 1024 * 1024L);
