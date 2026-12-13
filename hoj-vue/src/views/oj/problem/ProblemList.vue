@@ -98,6 +98,7 @@
                 v-for="(value, key, index) in PROBLEM_LEVEL"
                 :effect="query.difficulty == key ? 'dark' : 'plain'"
                 :style="getLevelBlockColor(key)"
+                :title="'CF ' + value.range"
                 :key="index"
                 @click="filterByDifficulty(key)"
                 >{{ getLevelName(key) }}</el-tag
@@ -185,6 +186,7 @@
               <span
                 class="el-tag el-tag--small"
                 :style="getLevelColor(row.difficulty)"
+                :title="getLevelRange(row.difficulty)"
                 >{{ getLevelName(row.difficulty) }}</span
               >
             </template>
@@ -679,6 +681,9 @@ export default {
     getLevelName(difficulty) {
       return utils.getLevelName(difficulty);
     },
+    getLevelRange(difficulty) {
+      return utils.getLevelRange(difficulty);
+    },
     getIconColor(status) {
       return (
         'font-weight: 600;font-size: 16px;color:' +
@@ -688,6 +693,10 @@ export default {
     getLevelBlockColor(difficulty) {
       if (difficulty == this.query.difficulty) {
         return this.getLevelColor(difficulty);
+      }
+      const color = utils.getLevelPureColor(difficulty);
+      if (color) {
+        return 'color: ' + color + '; border-color: ' + color + '; background-color: #fff;';
       }
     },
     getTagClassificationName(classification){

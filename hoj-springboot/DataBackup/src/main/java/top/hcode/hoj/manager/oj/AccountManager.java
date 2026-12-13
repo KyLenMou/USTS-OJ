@@ -218,7 +218,9 @@ public class AccountManager {
             // userHomeInfo.setSolvedGroupByDifficulty(map);
 
             // 难度统计
-            Map<Integer,Long> difficultyStatistics = acProblems.stream().collect(Collectors.groupingBy(Problem::getDifficulty, Collectors.counting()));
+            Map<Integer,Long> difficultyStatistics = acProblems.stream()
+                    .filter(p -> p.getDifficulty() != null)
+                    .collect(Collectors.groupingBy(Problem::getDifficulty, TreeMap::new, Collectors.counting()));
             tagDifficultyStatisticVO.setDifficultyStatistics(difficultyStatistics);
 
             List<String> disPlayIdList = acProblems.stream().map(Problem::getProblemId).collect(Collectors.toList());
@@ -283,7 +285,9 @@ public class AccountManager {
         problemQueryWrapper.select("id","difficulty");
         List<Problem> problemList = problemEntityService.list(problemQueryWrapper);
         // p-id -> p-difficulty
-        Map<Long,Integer> pidDifficultyMap = problemList.stream().collect(Collectors.toMap(Problem::getId,Problem::getDifficulty));
+        Map<Long,Integer> pidDifficultyMap = problemList.stream()
+                .filter(p -> p.getDifficulty() != null)
+                .collect(Collectors.toMap(Problem::getId, Problem::getDifficulty));
 
         // 初始化标签难度模型数据结构
         Map<String,Map<Integer,int[]>> tagDifficultyModelMap = new HashMap<>();
@@ -302,20 +306,24 @@ public class AccountManager {
         // 把题目加入到tagDifficultyModelMap(统计总题数)
         for (Problem p : allProblemList) {
             if (pidTagNameMap.get(p.getId()) == null) continue;
+            Integer bucket = getDifficultyBucket(p.getDifficulty());
+            if (bucket == null) continue;
             for (String tagName : pidTagNameMap.get(p.getId())) {
                 Map<Integer,int[]> map = tagDifficultyModelMap.get(tagName);
                 if (map == null) continue;
-                int[] num = map.get(p.getDifficulty());
+                int[] num = map.get(bucket);
                 num[1]++;
             }
         }
         // 统计过题数
         for (Long pid : pidList) {
             if (pidTagNameMap.get(pid) == null) continue;
+            Integer bucket = getDifficultyBucket(pidDifficultyMap.get(pid));
+            if (bucket == null) continue;
             for (String tagName : pidTagNameMap.get(pid)) {
                 Map<Integer,int[]> map = tagDifficultyModelMap.get(tagName);
                 if (map == null) continue;
-                int[] num = map.get(pidDifficultyMap.get(pid));
+                int[] num = map.get(bucket);
                 num[0]++;
             }
         }
@@ -662,6 +670,25 @@ public class AccountManager {
         userHomeInfo.setUntouchedTags(problemTagVOList);
 
         return userHomeInfo;
+    }
+
+    /**
+     * 将 0~6（灰/绿/青/蓝/紫/黄/红）归并到标签达成度图的 3 档：
+     * 0(初级): 灰(0)、绿(1)
+     * 1(中级): 青(2)、蓝(3)
+     * 2(高级): 紫(4)、黄(5)、红(6)
+     */
+    private Integer getDifficultyBucket(Integer difficulty) {
+        if (difficulty == null) {
+            return null;
+        }
+        if (difficulty <= 1) {
+            return 0;
+        }
+        if (difficulty <= 3) {
+            return 1;
+        }
+        return 2;
     }
 
     private ModelDataVO getModelData(List<Tag> tagList, Map<String, Map<Integer, int[]>> tagDifficultyModelMap, Map<String, int[]> tagACRateModelMap) {

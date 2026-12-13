@@ -80,7 +80,7 @@ public class Problem implements Serializable {
     @ApiModelProperty(value = "题目来源（vj判题时例如HDU-1000的链接）")
     private String source;
 
-    @ApiModelProperty(value = "题目难度")
+    @ApiModelProperty(value = "题目难度,0入门(<1200),1基础(1200-1399),2进阶(1400-1599),3提高(1600-1899),4困难(1900-2099),5挑战(2100-2399),6巅峰(>=2400)")
     private Integer difficulty;
 
     @ApiModelProperty(value = "备注,提醒")

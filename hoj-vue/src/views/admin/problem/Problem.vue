@@ -94,7 +94,10 @@
                     :value="parseInt(key)"
                     v-for="(value, key, index) in PROBLEM_LEVEL"
                     :key="index"
-                ></el-option>
+                >
+                  <span :style="{ color: value.color, fontWeight: 600 }">{{ getLevelName(key) }}</span>
+                  <span style="float: right; color: #909399; font-size: 12px; margin-left: 12px;">{{ value.range }}</span>
+                </el-option>
               </el-select>
             </el-form-item>
           </el-col>

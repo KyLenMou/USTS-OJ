@@ -174,6 +174,7 @@
                       <span>{{ $t('m.Level') }}：<span
                           class="el-tag el-tag--small"
                           :style="getLevelColor(problemData.problem.difficulty)"
+                          :title="getLevelRange(problemData.problem.difficulty)"
                         >{{
                             getLevelName(problemData.problem.difficulty)
                           }}</span></span>
@@ -1702,6 +1703,9 @@ export default {
     },
     getLevelName(difficulty) {
       return utils.getLevelName(difficulty);
+    },
+    getLevelRange(difficulty) {
+      return utils.getLevelRange(difficulty);
     },
     goUserHome(username) {
       this.$router.push({

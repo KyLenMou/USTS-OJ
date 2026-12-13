@@ -61,6 +61,7 @@
           <span
             class="el-tag el-tag--small"
             :style="getLevelColor(row.difficulty)"
+            :title="getLevelRange(row.difficulty)"
             >{{ getLevelName(row.difficulty) }}</span
           >
         </template>
@@ -202,6 +203,9 @@ export default {
     },
     getLevelName(difficulty) {
       return utils.getLevelName(difficulty);
+    },
+    getLevelRange(difficulty) {
+      return utils.getLevelRange(difficulty);
     },
     getPassingRate(ac, total) {
       if (!total) {

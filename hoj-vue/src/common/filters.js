@@ -1,7 +1,6 @@
 import moment from 'moment'
 import utils from './utils'
 import time from './time'
-import {PROBLEM_LEVEL} from './constants'
 
 // 友好显示时间
 function fromNow (time) {
@@ -38,7 +37,7 @@ function parseContestType(num){
 }
 
 function parseProblemLevel(num){
-  return PROBLEM_LEVEL[num].name;
+  return utils.getLevelName(num);
 }
 
 export default {

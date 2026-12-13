@@ -545,7 +545,7 @@ CREATE TABLE `problem` (
   `examples` longtext COMMENT '题面样例',
   `is_remote` tinyint(1) DEFAULT '0' COMMENT '是否为vj判题',
   `source` text COMMENT '题目来源',
-  `difficulty` int(11) DEFAULT '0' COMMENT '题目难度,0简单，1中等，2困难',
+  `difficulty` int(11) DEFAULT '0' COMMENT '题目难度,0入门(<1200),1基础(1200-1399),2进阶(1400-1599),3提高(1600-1899),4困难(1900-2099),5挑战(2100-2399),6巅峰(>=2400)',
   `hint` longtext COMMENT '备注,提醒',
   `auth` int(11) DEFAULT '1' COMMENT '默认为1公开，2为私有，3为比赛题目',
   `io_score` int(11) DEFAULT '100' COMMENT '当该题目为io题目时的分数',
