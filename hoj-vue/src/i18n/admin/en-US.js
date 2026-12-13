@@ -266,6 +266,8 @@ export const m = {
   Multi_Pass_Language: 'Multi-Pass Validator Language',
   Multi_Pass_Max_Passes: 'Max Passes',
   Multi_Pass_Interactive: 'Interactive Multi-Pass',
+  Yes: 'Yes',
+  No: 'No',
   Multi_Pass_File_IO_Conflict: 'Multi-Pass mode cannot be enabled together with File IO; switched back to Standard IO',
   Compile: 'Compile',
   Compiled_Successfully: 'Compiled Successfully',

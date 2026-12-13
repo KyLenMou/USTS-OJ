@@ -744,7 +744,7 @@
                     type="success"
                     :class="openTestCaseDrawer?'tj-btn active':'tj-btn non-active'"
                     @click.native="openTestJudgeDrawer"
-                    v-if="!submitDisabled"
+                    v-if="!submitDisabled && problemData.problem.judgeMode !== 'multi-pass'"
                     effect="plain"
                   >
                     <svg
@@ -1293,6 +1293,9 @@ export default {
           }
 
           this.problemData = result;
+          if (result.problem.judgeMode === "multi-pass") {
+            this.openTestCaseDrawer = false;
+          }
 
           this.loading = false;
 

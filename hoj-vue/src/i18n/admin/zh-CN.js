@@ -264,6 +264,8 @@ export const m = {
   Multi_Pass_Language: 'Multi-Pass 校验程序语言',
   Multi_Pass_Max_Passes: '最大运行轮数 (Max Passes)',
   Multi_Pass_Interactive: '启用轮内交互 (Interactive)',
+  Yes: '是',
+  No: '否',
   Multi_Pass_File_IO_Conflict: 'Multi-Pass 通信题不支持与文件 IO 同时启用，已自动切换为标准 IO',
   SPJ_Language: '特殊判题程序语言',
   Compile: '编译',
