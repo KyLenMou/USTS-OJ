@@ -12,6 +12,7 @@ import top.hcode.hoj.pojo.entity.judge.JudgeServer;
 import top.hcode.hoj.util.IpUtils;
 
 import java.util.HashMap;
+import java.util.Map;
 
 
 /**
@@ -90,8 +91,19 @@ public class StartupRunner implements CommandLineRunner {
         } else {
             HashMap<String, Object> judgeServerInfo = judgeServerEntityService.getJudgeServerInfo();
             log.info("HOJ-JudgeServer had successfully started! The judge config and sandbox config Info:" + judgeServerInfo);
+            warnIfSandboxUnsupportedForInteractiveMultiPass(judgeServerInfo);
         }
 
+    }
+
+    private void warnIfSandboxUnsupportedForInteractiveMultiPass(HashMap<String, Object> judgeServerInfo) {
+        Object sandBoxMsg = judgeServerInfo != null ? judgeServerInfo.get("SandBoxMsg") : null;
+        Object buildVersion = sandBoxMsg instanceof Map ? ((Map<?, ?>) sandBoxMsg).get("buildVersion") : null;
+        String version = buildVersion != null ? buildVersion.toString().trim() : "";
+        if (!version.contains("-ustsoj.")) {
+            log.warn("Current sandbox buildVersion [{}] does not match the USTS-OJ build (expected v1.8.0-ustsoj.1); " +
+                    "interactive Multi-Pass problems require replacing /judge/server/Sandbox-<arch> with the repository version.", version);
+        }
     }
 
 }
