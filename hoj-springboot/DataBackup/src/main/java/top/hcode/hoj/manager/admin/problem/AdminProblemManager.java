@@ -232,7 +232,8 @@ public class AdminProblemManager {
     }
 
     public CommonResult compileMultiPass(CompileDTO compileDTO) {
-        if (StringUtils.isEmpty(compileDTO.getCode()) ||
+        if (compileDTO == null ||
+                StringUtils.isEmpty(compileDTO.getCode()) ||
                 StringUtils.isEmpty(compileDTO.getLanguage())) {
             return CommonResult.errorResponse("参数不能为空！");
         }

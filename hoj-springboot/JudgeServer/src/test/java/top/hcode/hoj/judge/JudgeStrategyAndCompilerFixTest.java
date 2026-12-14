@@ -20,6 +20,7 @@ import top.hcode.hoj.util.Constants;
 import java.io.File;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
 import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -167,5 +168,37 @@ public class JudgeStrategyAndCompilerFixTest {
         CommonResult<Void> result = controller.compileMultiPass(dto);
         assertEquals(ResultStatus.SYSTEM_ERROR.getStatus(), result.getStatus());
         assertEquals(msg, result.getMsg());
+    }
+
+    @Test
+    public void cleanupOldMultiPassValidatorDirsRetainsCurrentAndLatestVersions() throws Exception {
+        File problemDir = Files.createTempDirectory("mp-cleanup-test").toFile();
+        try {
+            File v1 = new File(problemDir, "v1");
+            File v2 = new File(problemDir, "v2");
+            File v3 = new File(problemDir, "v3");
+            File v4 = new File(problemDir, "v4");
+            File current = new File(problemDir, "v5");
+            File[] dirs = new File[]{v1, v2, v3, v4, current};
+            long baseTime = 1_700_000_000_000L;
+            for (int i = 0; i < dirs.length; i++) {
+                assertTrue(dirs[i].mkdirs());
+                File marker = new File(dirs[i], "validator");
+                assertTrue(marker.createNewFile());
+                assertTrue(dirs[i].setLastModified(baseTime + i * 10_000L));
+            }
+            // 即使 current 的 mtime 较旧也必须保留
+            assertTrue(current.setLastModified(baseTime - 10_000L));
+
+            JudgeStrategy.cleanupOldMultiPassValidatorDirs(current);
+
+            assertTrue(current.exists());
+            assertTrue(v4.exists());
+            assertTrue(v3.exists());
+            assertFalse(v2.exists());
+            assertFalse(v1.exists());
+        } finally {
+            cn.hutool.core.io.FileUtil.del(problemDir);
+        }
     }
 }

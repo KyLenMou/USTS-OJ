@@ -31,6 +31,8 @@ import java.util.*;
 @Component
 public class JudgeStrategy {
 
+    static final int MAX_RETAINED_MULTI_PASS_VERSIONS = 3;
+
     @Resource
     private JudgeEntityService judgeEntityService;
 
@@ -296,6 +298,7 @@ public class JudgeStrategy {
                                 problem.getSpjLanguage(), JudgeUtils.getProblemExtraFileMap(problem, "judge"));
                         FileWriter fileWriter = new FileWriter(programVersionPath);
                         fileWriter.write(currentVersion);
+                        cleanupOldMultiPassValidatorDirs(new File(multiPassDir));
                         return isCompileMultiPass;
                     }
 
@@ -307,6 +310,7 @@ public class JudgeStrategy {
                                 problem.getSpjLanguage(), JudgeUtils.getProblemExtraFileMap(problem, "judge"));
                         FileWriter fileWriter = new FileWriter(programVersionPath);
                         fileWriter.write(currentVersion);
+                        cleanupOldMultiPassValidatorDirs(new File(multiPassDir));
                         return isCompileMultiPass;
                     }
 
@@ -316,6 +320,41 @@ public class JudgeStrategy {
             }
 
             return true;
+        }
+    }
+
+    static void cleanupOldMultiPassValidatorDirs(File currentVersionDir) {
+        if (currentVersionDir == null) {
+            return;
+        }
+        File problemDir = currentVersionDir.getParentFile();
+        if (problemDir == null || !problemDir.isDirectory()) {
+            return;
+        }
+        File[] children = problemDir.listFiles(File::isDirectory);
+        if (children == null || children.length <= MAX_RETAINED_MULTI_PASS_VERSIONS) {
+            return;
+        }
+        String currentName = currentVersionDir.getName();
+        List<File> otherDirs = new ArrayList<>();
+        for (File dir : children) {
+            if (!currentName.equals(dir.getName())) {
+                otherDirs.add(dir);
+            }
+        }
+        int maxOthersToKeep = MAX_RETAINED_MULTI_PASS_VERSIONS - 1;
+        if (otherDirs.size() <= maxOthersToKeep) {
+            return;
+        }
+        otherDirs.sort(Comparator.comparingLong(File::lastModified).reversed());
+        for (int i = maxOthersToKeep; i < otherDirs.size(); i++) {
+            File stale = otherDirs.get(i);
+            try {
+                FileUtil.del(stale);
+            } catch (Exception e) {
+                log.warn("[MultiPass] Failed to delete stale validator directory [{}]: {}",
+                        stale.getAbsolutePath(), e.getMessage());
+            }
         }
     }
 

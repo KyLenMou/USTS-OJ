@@ -153,7 +153,9 @@
                         {{ problemData.problem.timeLimit }}MS，{{
                           $t('m.Other')
                         }}
-                        {{ problemData.problem.timeLimit * 2 }}MS</span><br />
+                        {{ problemData.problem.timeLimit * 2 }}MS<template
+                          v-if="problemData.problem.judgeMode === 'multi-pass'"
+                        >{{ $t('m.Time_Limit_Per_Pass') }}</template></span><br />
                       <span>{{ $t('m.Memory_Limit') }}：C/C++
                         {{ problemData.problem.memoryLimit }}MB，{{
                           $t('m.Other')
