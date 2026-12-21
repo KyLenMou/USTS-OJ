@@ -96,6 +96,11 @@ public class AdminProblemServiceImpl implements AdminProblemService {
     }
 
     @Override
+    public CommonResult compileMultiPass(CompileDTO compileDTO) {
+        return adminProblemManager.compileMultiPass(compileDTO);
+    }
+
+    @Override
     public CommonResult<Void> importRemoteOJProblem(String name, String problemId) {
         try {
             adminProblemManager.importRemoteOJProblem(name, problemId);

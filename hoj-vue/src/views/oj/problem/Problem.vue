@@ -153,7 +153,9 @@
                         {{ problemData.problem.timeLimit }}MS，{{
                           $t('m.Other')
                         }}
-                        {{ problemData.problem.timeLimit * 2 }}MS</span><br />
+                        {{ problemData.problem.timeLimit * 2 }}MS<template
+                          v-if="problemData.problem.judgeMode === 'multi-pass'"
+                        >{{ $t('m.Time_Limit_Per_Pass') }}</template></span><br />
                       <span>{{ $t('m.Memory_Limit') }}：C/C++
                         {{ problemData.problem.memoryLimit }}MB，{{
                           $t('m.Other')
@@ -174,6 +176,7 @@
                       <span>{{ $t('m.Level') }}：<span
                           class="el-tag el-tag--small"
                           :style="getLevelColor(problemData.problem.difficulty)"
+                          :title="getLevelRange(problemData.problem.difficulty)"
                         >{{
                             getLevelName(problemData.problem.difficulty)
                           }}</span></span>
@@ -743,7 +746,7 @@
                     type="success"
                     :class="openTestCaseDrawer?'tj-btn active':'tj-btn non-active'"
                     @click.native="openTestJudgeDrawer"
-                    v-if="!submitDisabled"
+                    v-if="!submitDisabled && problemData.problem.judgeMode !== 'multi-pass'"
                     effect="plain"
                   >
                     <svg
@@ -1292,6 +1295,9 @@ export default {
           }
 
           this.problemData = result;
+          if (result.problem.judgeMode === "multi-pass") {
+            this.openTestCaseDrawer = false;
+          }
 
           this.loading = false;
 
@@ -1702,6 +1708,9 @@ export default {
     },
     getLevelName(difficulty) {
       return utils.getLevelName(difficulty);
+    },
+    getLevelRange(difficulty) {
+      return utils.getLevelRange(difficulty);
     },
     goUserHome(username) {
       this.$router.push({

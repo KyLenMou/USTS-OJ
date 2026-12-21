@@ -116,6 +116,21 @@ public class JudgeController {
         }
     }
 
+    @PostMapping(value = "/compile-multi-pass")
+    public CommonResult<Void> compileMultiPass(@RequestBody CompileDTO compileDTO) {
+
+        if (!Objects.equals(compileDTO.getToken(), judgeToken)) {
+            return CommonResult.errorResponse("对不起！您使用的判题服务调用凭证不正确！访问受限！", ResultStatus.ACCESS_DENIED);
+        }
+
+        try {
+            judgeService.compileMultiPass(compileDTO.getCode(), compileDTO.getPid(), compileDTO.getLanguage(), compileDTO.getExtraFiles());
+            return CommonResult.successResponse(null, "编译成功！");
+        } catch (SystemError systemError) {
+            return CommonResult.errorResponse(systemError.getStderr(), ResultStatus.SYSTEM_ERROR);
+        }
+    }
+
     @PostMapping(value = "/remote-judge")
     public CommonResult<Void> remoteJudge(@RequestBody ToJudgeDTO toJudgeDTO) {
 

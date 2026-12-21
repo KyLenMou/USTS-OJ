@@ -701,12 +701,12 @@ export default {
     getDailyProblem() {
       api.getDailyProblem().then((res) => {
         const arr = res.data.data;
-        this.dailyProblemUrl = arr[0].url
+        this.dailyProblemUrl = Array.isArray(arr) && arr.length > 0 ? arr[0].url : '';
       }, (err) => {
       });
     },
     goToDailyProblem() {
-      window.open(this.dailyProblemUrl);
+      if (this.dailyProblemUrl) window.open(this.dailyProblemUrl);
     },
     ...mapActions(['changeModalStatus']),
     page_width() {

@@ -78,6 +78,8 @@ public class JudgeServiceImpl implements JudgeService {
                         "io_score",
                         "difficulty",
                         "judge_mode",
+                        "max_passes",
+                        "is_multi_pass_interactive",
                         "judge_case_mode",
                         "time_limit",
                         "memory_limit",
@@ -150,5 +152,10 @@ public class JudgeServiceImpl implements JudgeService {
     @Override
     public Boolean compileInteractive(String code, Long pid, String interactiveLanguage, HashMap<String, String> extraFiles) throws SystemError {
         return judgeContext.compileInteractive(code, pid, interactiveLanguage, extraFiles);
+    }
+
+    @Override
+    public Boolean compileMultiPass(String code, Long pid, String multiPassLanguage, HashMap<String, String> extraFiles) throws SystemError {
+        return judgeContext.compileMultiPass(code, pid, multiPassLanguage, extraFiles);
     }
 }

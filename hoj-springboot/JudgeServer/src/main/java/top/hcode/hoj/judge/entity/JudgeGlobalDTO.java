@@ -95,6 +95,26 @@ public class JudgeGlobalDTO implements Serializable {
     private LanguageConfig interactiveRunConfig;
 
     /**
+     * Multi-Pass通信题校验程序的命令配置
+     */
+    private LanguageConfig multiPassRunConfig;
+
+    /**
+     * Multi-Pass通信题按题目版本发布的校验器可执行文件路径
+     */
+    private String multiPassValidatorPath;
+
+    /**
+     * Multi-Pass通信题最大运行轮数(2-16)
+     */
+    private Integer maxPasses;
+
+    /**
+     * Multi-Pass通信题是否启用轮内交互
+     */
+    private Boolean isMultiPassInteractive;
+
+    /**
      * 是否需要生成用户程序输出的文件
      */
     private Boolean needUserOutputFile;

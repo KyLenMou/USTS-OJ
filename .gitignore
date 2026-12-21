@@ -1,0 +1,22 @@
+# Local runtime settings and credentials; examples may be shared after review.
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Private runtime data and backup archives.
+private/
+backups/
+*.sql.gz
+*.sql.zst
+*.gpg
+*.log
+
+# Local build outputs and dependency installations.
+node_modules/
+dist/
+target/
+__pycache__/

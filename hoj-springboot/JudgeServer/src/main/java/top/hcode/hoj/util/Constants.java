@@ -115,7 +115,8 @@ public class Constants {
         TEST("test"),
         DEFAULT("default"),
         SPJ("spj"),
-        INTERACTIVE("interactive");
+        INTERACTIVE("interactive"),
+        MULTI_PASS("multi-pass");
 
         private final String mode;
 
@@ -163,6 +164,8 @@ public class Constants {
         SPJ_WORKPLACE_DIR("/judge/spj"),
 
         INTERACTIVE_WORKPLACE_DIR("/judge/interactive"),
+
+        MULTI_PASS_WORKPLACE_DIR("/judge/multi_pass"),
 
         TMPFS_DIR("/w");
 

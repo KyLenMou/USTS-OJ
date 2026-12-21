@@ -297,6 +297,7 @@ export const m = {
   Status: '状态',
   Information: '题目信息',
   Time_Limit: '时间限制',
+  Time_Limit_Per_Pass: '（单轮上限）',
   Memory_Limit: '内存限制',
   Other: '其他语言',
   Created: '出题人',

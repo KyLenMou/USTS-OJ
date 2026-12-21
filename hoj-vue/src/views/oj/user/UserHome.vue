@@ -1200,13 +1200,14 @@ export default {
           this.profile.tagDifficultyStatistic.tagStatistics === null) {
         return;
       }
-      this.tagDifficultyOption.legend[0].data = Object.keys(this.profile.tagDifficultyStatistic.difficultyStatistics).map((key) => {
+      const sortedDifficultyKeys = Object.keys(this.profile.tagDifficultyStatistic.difficultyStatistics).sort((a, b) => Number(a) - Number(b));
+      this.tagDifficultyOption.legend[0].data = sortedDifficultyKeys.map((key) => {
         return utils.getLevelName(key);
       });
-      this.tagDifficultyOption.series[0].data = Object.entries(this.profile.tagDifficultyStatistic.difficultyStatistics).map(([key, value]) => {
+      this.tagDifficultyOption.series[0].data = sortedDifficultyKeys.map((key) => {
         return {
           name: utils.getLevelName(key),
-          value: value,
+          value: this.profile.tagDifficultyStatistic.difficultyStatistics[key],
           itemStyle: {
             color: utils.getLevelPureColor(key)
           }

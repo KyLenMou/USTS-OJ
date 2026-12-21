@@ -137,28 +137,63 @@ export const JUDGE_STATUS_RESERVE={
   'sf':10,
 }
 
-export const PROBLEM_LEVEL={
-  '0':{
-    name:{
-      'zh-CN':'简单',
-      'en-US':'Easy',
+export const PROBLEM_LEVEL = {
+  '0': {
+    name: {
+      'zh-CN': '入门',
+      'en-US': 'Beginner',
     },
-    color:'#19be6b'
+    range: '< 1200',
+    color: '#808080',
   },
-  '1':{
-    name:{
-      'zh-CN':'中等',
-      'en-US':'Mid',
+  '1': {
+    name: {
+      'zh-CN': '基础',
+      'en-US': 'Basic',
     },
-    color:'#2d8cf0'
+    range: '1200–1399',
+    color: '#19be6b',
   },
-  '2':{
-    name:{
-      'zh-CN':'困难',
-      'en-US':'Hard',
+  '2': {
+    name: {
+      'zh-CN': '进阶',
+      'en-US': 'Intermediate',
     },
-    color:'#ed3f14'
-  }
+    range: '1400–1599',
+    color: '#03a89e',
+  },
+  '3': {
+    name: {
+      'zh-CN': '提高',
+      'en-US': 'Advanced',
+    },
+    range: '1600–1899',
+    color: '#2d8cf0',
+  },
+  '4': {
+    name: {
+      'zh-CN': '困难',
+      'en-US': 'Hard',
+    },
+    range: '1900–2099',
+    color: '#9c27b0',
+  },
+  '5': {
+    name: {
+      'zh-CN': '挑战',
+      'en-US': 'Master',
+    },
+    range: '2100–2399',
+    color: '#ff8c00',
+  },
+  '6': {
+    name: {
+      'zh-CN': '巅峰',
+      'en-US': 'Extreme',
+    },
+    range: '≥ 2400',
+    color: '#ed3f14',
+  },
 }
 
 

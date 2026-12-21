@@ -112,9 +112,7 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
     public boolean adminUpdateProblem(ProblemDTO problemDto) {
 
         Problem problem = problemDto.getProblem();
-        if (Constants.JudgeMode.DEFAULT.getMode().equals(problemDto.getJudgeMode())) {
-            problem.setSpjLanguage(null).setSpjCode(null);
-        }
+        String effectiveJudgeMode = resolveAndValidateJudgeMode(problemDto);
 
         String ojName = "ME";
         if (problem.getIsRemote()) {
@@ -140,6 +138,18 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
         if (existedProblem != null && existedProblem.getId() != pid) {
             throw new RuntimeException("The problem_id [" + problemId + "] already exists. Do not reuse it!");
         }
+
+        // 并发更新必须与当前已保存的配置比较，不能使用客户端传回的版本号。
+        Problem savedProblem = problemMapper.selectOne(new QueryWrapper<Problem>()
+                .eq("id", pid).last("FOR UPDATE"));
+        if (savedProblem == null) {
+            return false;
+        }
+        problem.setCaseVersion(savedProblem.getCaseVersion());
+        boolean judgeProgramChanged = !Objects.equals(savedProblem.getJudgeMode(), effectiveJudgeMode)
+                || !Objects.equals(savedProblem.getSpjLanguage(), problem.getSpjLanguage())
+                || !Objects.equals(savedProblem.getSpjCode(), problem.getSpjCode())
+                || !Objects.equals(savedProblem.getJudgeExtraFile(), problem.getJudgeExtraFile());
 
         Map<String, Object> map = new HashMap<>();
         map.put("pid", pid);
@@ -281,7 +291,7 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
 
         boolean checkProblemCase = true;
 
-        if (!problem.getIsRemote() && problemDto.getSamples().size() > 0) { // 如果是自家的题目才有测试数据
+        if (!problem.getIsRemote() && !CollectionUtils.isEmpty(problemDto.getSamples())) { // 如果是自家的题目才有测试数据
             // 新增加的case列表
             List<ProblemCase> newProblemCaseList = new LinkedList<>();
             // 需要修改的case列表
@@ -328,18 +338,17 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
             }
             checkProblemCase = addCasesToProblemResult && deleteCasesFromProblemResult && updateCasesToProblemResult;
 
-            // 只要有新添加，修改，删除，或者变更judgeCaseMode 都需要更新版本号 同时更新测试数据
-            String caseVersion = String.valueOf(System.currentTimeMillis());
             String testcaseDir = problemDto.getUploadTestcaseDir();
             if (needDeleteProblemCases.size() > 0 || newProblemCaseList.size() > 0
                     || needUpdateProblemCaseList.size() > 0 || !StringUtils.isEmpty(testcaseDir)
-                    || (problemDto.getChangeJudgeCaseMode() != null && problemDto.getChangeJudgeCaseMode())) {
+                    || Boolean.TRUE.equals(problemDto.getChangeJudgeCaseMode()) || judgeProgramChanged) {
+                String caseVersion = UUID.randomUUID().toString();
                 problem.setCaseVersion(caseVersion);
                 // 如果是选择上传测试文件的，则需要遍历对应文件夹，读取数据，写入数据库,先前的题目数据一并清空。
                 if (problemDto.getIsUploadTestCase()) {
                     // 获取代理bean对象执行异步方法===》根据测试文件初始info
                     applicationContext.getBean(ProblemEntityServiceImpl.class)
-                            .initUploadTestCase(problemDto.getJudgeMode(),
+                            .initUploadTestCase(effectiveJudgeMode,
                                     problem.getJudgeCaseMode(),
                                     caseVersion,
                                     pid,
@@ -347,34 +356,16 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
                                     problemDto.getSamples());
                 } else {
                     applicationContext.getBean(ProblemEntityServiceImpl.class)
-                            .initHandTestCase(problemDto.getJudgeMode(),
+                            .initHandTestCase(effectiveJudgeMode,
                                     problem.getJudgeCaseMode(),
                                     problem.getCaseVersion(),
                                     pid,
                                     problemDto.getSamples());
                 }
             }
-            // 变化成spj或interactive或者取消 同时更新测试数据
-            else if (problemDto.getChangeModeCode() != null && problemDto.getChangeModeCode()) {
-                problem.setCaseVersion(caseVersion);
-                if (problemDto.getIsUploadTestCase()) {
-                    // 获取代理bean对象执行异步方法===》根据测试文件初始info
-                    applicationContext.getBean(ProblemEntityServiceImpl.class)
-                            .initUploadTestCase(problemDto.getJudgeMode(),
-                                    problem.getJudgeCaseMode(),
-                                    caseVersion,
-                                    pid,
-                                    null,
-                                    problemDto.getSamples());
-                } else {
-                    applicationContext.getBean(ProblemEntityServiceImpl.class)
-                            .initHandTestCase(problemDto.getJudgeMode(),
-                                    problem.getJudgeCaseMode(),
-                                    problem.getCaseVersion(),
-                                    pid,
-                                    problemDto.getSamples());
-                }
-            }
+        } else if (!problem.getIsRemote() && judgeProgramChanged) {
+            // 未携带测试点明细但变更了判题模式/校验代码/附加文件，仍刷新版本号以便评测机重编
+            problem.setCaseVersion(UUID.randomUUID().toString());
         }
 
         // 更新problem表
@@ -395,10 +386,7 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
 
         Problem problem = problemDto.getProblem();
 
-        if (Constants.JudgeMode.DEFAULT.getMode().equals(problemDto.getJudgeMode())) {
-            problem.setSpjLanguage(null)
-                    .setSpjCode(null);
-        }
+        String effectiveJudgeMode = resolveAndValidateJudgeMode(problemDto);
 
         // 设置测试样例的版本号
         problem.setCaseVersion(String.valueOf(System.currentTimeMillis()));
@@ -480,7 +468,7 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
             addCasesToProblemResult = problemCaseEntityService.saveOrUpdateBatch(problemCases);
             // 获取代理bean对象执行异步方法===》根据测试文件初始info
             applicationContext.getBean(ProblemEntityServiceImpl.class).initUploadTestCase(
-                    problemDto.getJudgeMode(),
+                    effectiveJudgeMode,
                     problem.getJudgeCaseMode(),
                     problem.getCaseVersion(),
                     pid,
@@ -503,7 +491,7 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
                 problemDto.getSamples().forEach(problemCase -> problemCase.setPid(pid)); // 设置好新题目的pid
                 addCasesToProblemResult = problemCaseEntityService.saveOrUpdateBatch(problemDto.getSamples());
             }
-            initHandTestCase(problemDto.getJudgeMode(),
+            initHandTestCase(effectiveJudgeMode,
                     problem.getJudgeCaseMode(),
                     problem.getCaseVersion(),
                     pid,
@@ -773,6 +761,45 @@ public class ProblemEntityServiceImpl extends ServiceImpl<ProblemMapper, Problem
 
 
         return importProblemVo;
+    }
+
+    private String resolveAndValidateJudgeMode(ProblemDTO problemDto) {
+        if (problemDto == null || problemDto.getProblem() == null) {
+            throw new RuntimeException("题目的配置项不能为空！");
+        }
+        Problem problem = problemDto.getProblem();
+        String dtoJudgeMode = StrUtil.trimToNull(problemDto.getJudgeMode());
+        String problemJudgeMode = StrUtil.trimToNull(problem.getJudgeMode());
+        if (dtoJudgeMode != null && problemJudgeMode != null && !Objects.equals(dtoJudgeMode, problemJudgeMode)) {
+            throw new RuntimeException("题目的判题模式配置不一致！");
+        }
+        String effectiveJudgeMode = dtoJudgeMode != null ? dtoJudgeMode : problemJudgeMode;
+        if (effectiveJudgeMode != null && Constants.JudgeMode.getJudgeMode(effectiveJudgeMode) == null) {
+            throw new RuntimeException("Unsupported judge mode: " + effectiveJudgeMode);
+        }
+        problem.setJudgeMode(effectiveJudgeMode);
+        problemDto.setJudgeMode(effectiveJudgeMode);
+
+        if (Constants.JudgeMode.DEFAULT.getMode().equals(effectiveJudgeMode)) {
+            problem.setSpjLanguage(null).setSpjCode(null);
+            problem.setIsMultiPassInteractive(false);
+        } else if (Constants.JudgeMode.MULTI_PASS.getMode().equals(effectiveJudgeMode)) {
+            if (problem.getMaxPasses() == null) {
+                problem.setMaxPasses(2);
+            }
+            if (problem.getIsMultiPassInteractive() == null) {
+                problem.setIsMultiPassInteractive(false);
+            }
+            if (problem.getMaxPasses() < 2 || problem.getMaxPasses() > 16) {
+                throw new RuntimeException("Multi-Pass 通信题的最大运行轮数必须在 2 到 16 之间！");
+            }
+            if (Boolean.TRUE.equals(problem.getIsFileIO())) {
+                throw new RuntimeException("Multi-Pass 通信题不支持与 File IO 同时启用！");
+            }
+        } else {
+            problem.setIsMultiPassInteractive(false);
+        }
+        return effectiveJudgeMode;
     }
 
     // 去除每行末尾的空白符

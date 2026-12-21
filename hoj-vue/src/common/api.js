@@ -1022,6 +1022,13 @@ const ojApi = {
     })
   },
 
+  groupCompileMultiPass(data, gid) {
+    return ajax("/api/group/compile-multi-pass", 'post', {
+      data: data,
+      params: { gid }
+    })
+  },
+
   changeGroupProblemAuth(pid, auth) {
     return ajax("/api/group/change-problem-auth", 'put', {
       params: { pid, auth }
@@ -1619,6 +1626,11 @@ const adminApi = {
   },
   compileInteractive(data) {
     return ajax('/api/admin/problem/compile-interactive', 'post', {
+      data
+    })
+  },
+  compileMultiPass(data) {
+    return ajax('/api/admin/problem/compile-multi-pass', 'post', {
       data
     })
   },

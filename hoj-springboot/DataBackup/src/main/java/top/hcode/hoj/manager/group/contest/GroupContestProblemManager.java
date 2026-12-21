@@ -97,6 +97,7 @@ public class GroupContestProblemManager {
 
     public Map<Object, Object> addProblem(ProblemDTO problemDto) throws StatusNotFoundException, StatusForbiddenException, StatusFailException {
 
+        problemValidator.syncAndValidateJudgeMode(problemDto);
         problemValidator.validateGroupProblem(problemDto.getProblem());
 
         AccountProfile userRolesVo = (AccountProfile) SecurityUtils.getSubject().getPrincipal();

@@ -13,6 +13,8 @@ import org.springframework.util.StringUtils;
 import top.hcode.hoj.common.exception.StatusFailException;
 import top.hcode.hoj.common.exception.StatusForbiddenException;
 import top.hcode.hoj.common.exception.StatusNotFoundException;
+import top.hcode.hoj.common.result.CommonResult;
+import top.hcode.hoj.common.result.ResultStatus;
 import top.hcode.hoj.dao.group.GroupEntityService;
 import top.hcode.hoj.dao.group.GroupProblemEntityService;
 import top.hcode.hoj.dao.judge.JudgeEntityService;
@@ -36,6 +38,7 @@ import top.hcode.hoj.validator.ProblemValidator;
 import java.io.File;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * @Author: LengYun
@@ -151,6 +154,7 @@ public class GroupProblemManager {
 
     public void addProblem(ProblemDTO problemDto) throws StatusForbiddenException, StatusNotFoundException, StatusFailException {
 
+        problemValidator.syncAndValidateJudgeMode(problemDto);
         problemValidator.validateGroupProblem(problemDto.getProblem());
 
         AccountProfile userRolesVo = (AccountProfile) SecurityUtils.getSubject().getPrincipal();
@@ -209,6 +213,7 @@ public class GroupProblemManager {
 
     public void updateProblem(ProblemDTO problemDto) throws StatusForbiddenException, StatusNotFoundException, StatusFailException {
 
+        problemValidator.syncAndValidateJudgeMode(problemDto);
         problemValidator.validateGroupProblemUpdate(problemDto.getProblem());
 
         AccountProfile userRolesVo = (AccountProfile) SecurityUtils.getSubject().getPrincipal();
@@ -429,6 +434,47 @@ public class GroupProblemManager {
 
         compileDTO.setToken(judgeToken);
         dispatcher.dispatch(Constants.TaskType.COMPILE_INTERACTIVE, compileDTO);
+    }
+
+    public void compileMultiPass(CompileDTO compileDTO, Long gid) throws StatusForbiddenException, StatusNotFoundException, StatusFailException {
+        AccountProfile userRolesVo = (AccountProfile) SecurityUtils.getSubject().getPrincipal();
+
+        boolean isRoot = SecurityUtils.getSubject().hasRole("root");
+
+        Group group = groupEntityService.getById(gid);
+
+        if (group == null || group.getStatus() == 1 && !isRoot) {
+            throw new StatusNotFoundException("编译失败，该团队不存在或已被封禁！");
+        }
+
+        if (!isRoot && !groupValidator.isGroupAdmin(userRolesVo.getUid(), gid)) {
+            throw new StatusForbiddenException("对不起，您无权限操作！");
+        }
+
+        if (compileDTO == null || StringUtils.isEmpty(compileDTO.getCode()) ||
+                StringUtils.isEmpty(compileDTO.getLanguage())) {
+            throw new StatusFailException("参数不能为空！");
+        }
+
+        if (compileDTO.getPid() != null) {
+            Problem problem = problemEntityService.getById(compileDTO.getPid());
+            if (problem == null) {
+                throw new StatusNotFoundException("编译失败，该题目不存在！");
+            }
+            if (!Objects.equals(problem.getGid(), gid)) {
+                throw new StatusForbiddenException("对不起，您无权限操作该题目！");
+            }
+        }
+
+        compileDTO.setToken(judgeToken);
+        CommonResult result = dispatcher.dispatch(Constants.TaskType.COMPILE_MULTI_PASS, compileDTO);
+        if (result == null) {
+            throw new StatusFailException("编译失败，请稍后重试！");
+        }
+        if (!Objects.equals(result.getStatus(), ResultStatus.SUCCESS.getStatus())) {
+            String errMsg = StringUtils.isEmpty(result.getMsg()) ? "编译失败，请稍后重试！" : result.getMsg();
+            throw new StatusFailException(errMsg);
+        }
     }
 
     public void changeProblemAuth(Long pid, Integer auth) throws StatusForbiddenException, StatusNotFoundException, StatusFailException {

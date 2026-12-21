@@ -95,6 +95,10 @@ public class JudgeContext {
         return Compiler.compileInteractive(code, pid, interactiveLanguage, extraFiles);
     }
 
+    public Boolean compileMultiPass(String code, Long pid, String multiPassLanguage, HashMap<String, String> extraFiles) throws SystemError {
+        return Compiler.compileMultiPass(code, pid, multiPassLanguage, extraFiles);
+    }
+
 
     public void updateOtherTable(Long submitId,
                                  Integer status,

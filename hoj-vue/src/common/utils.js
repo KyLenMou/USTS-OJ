@@ -173,10 +173,24 @@ function getLevelName(difficulty) {
     difficulty != null &&
     PROBLEM_LEVEL[difficulty]
   ) {
-    return PROBLEM_LEVEL[difficulty]['name'][store.getters.webLanguage];
+    return (
+      PROBLEM_LEVEL[difficulty]['name'][store.getters.webLanguage] ||
+      PROBLEM_LEVEL[difficulty]['name']['zh-CN']
+    );
   } else {
     return 'unknown [' + difficulty + ']';
   }
+}
+function getLevelRange(difficulty) {
+  if (
+    difficulty != undefined &&
+    difficulty != null &&
+    PROBLEM_LEVEL[difficulty] &&
+    PROBLEM_LEVEL[difficulty]['range']
+  ) {
+    return 'CF ' + PROBLEM_LEVEL[difficulty]['range'];
+  }
+  return '';
 }
 function isFocusModePage(routeName){
   for(let keyName in FOCUS_MODE_ROUTE_NAME){
@@ -219,6 +233,7 @@ export default {
   getLevelColor:getLevelColor,
   getLevelPureColor:getLevelPureColor,
   getLevelName:getLevelName,
+  getLevelRange:getLevelRange,
   isFocusModePage:isFocusModePage,
   getFocusModeOriPage:getFocusModeOriPage,
   supportFocusMode:supportFocusMode,

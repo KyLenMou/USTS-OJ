@@ -185,18 +185,41 @@ public class CFProblemStrategy extends ProblemStrategy {
                 .setAuthor(author)
                 .setOpenCaseResult(true)
                 .setIsRemoveEndBlank(false)
-                .setIsGroup(false)
-                .setDifficulty(1); // 默认为中等
+                .setIsGroup(false);
 
         List<String> allTags = ReUtil.findAll(Pattern.compile("<span class=\"tag-box\" style=\"font-size:1\\.2rem;\" title=\"[\\s\\S]*?\">([\\s\\S]*?)</span>"), html, 1);
         List<Tag> tagList = new LinkedList<>();
+        int difficulty = 1; // 无 CF 分数标签时默认为基础(1)
         for (String tmp : allTags) {
-            tagList.add(new Tag().setName(tmp.trim()));
+            String tagName = tmp.trim();
+            if (tagName.startsWith("*") && NumberUtil.isInteger(tagName.substring(1))) {
+                difficulty = mapCfRatingToDifficulty(Integer.parseInt(tagName.substring(1)));
+            }
+            tagList.add(new Tag().setName(tagName));
         }
+        info.setDifficulty(difficulty);
         return new RemoteProblemInfo()
                 .setProblem(info)
                 .setTagList(tagList)
                 .setRemoteOJ(Constants.RemoteOJ.CODEFORCES);
+    }
+
+    private int mapCfRatingToDifficulty(int rating) {
+        if (rating < 1200) {
+            return 0; // 灰: 入门 (<1200)
+        } else if (rating < 1400) {
+            return 1; // 绿: 基础 (1200-1399)
+        } else if (rating < 1600) {
+            return 2; // 青: 进阶 (1400-1599)
+        } else if (rating < 1900) {
+            return 3; // 蓝: 提高 (1600-1899)
+        } else if (rating < 2100) {
+            return 4; // 紫: 困难 (1900-2099)
+        } else if (rating < 2400) {
+            return 5; // 黄: 挑战 (2100-2399)
+        } else {
+            return 6; // 红: 巅峰 (>=2400)
+        }
     }
 
 

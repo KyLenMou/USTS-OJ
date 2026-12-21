@@ -28,6 +28,7 @@ import top.hcode.hoj.pojo.entity.problem.*;
 import top.hcode.hoj.pojo.vo.ImportProblemVO;
 import top.hcode.hoj.shiro.AccountProfile;
 import top.hcode.hoj.utils.Constants;
+import top.hcode.hoj.validator.ProblemValidator;
 
 import javax.servlet.http.HttpServletResponse;
 import java.io.*;
@@ -54,6 +55,9 @@ public class ProblemFileManager {
 
     @Autowired
     private TagEntityService tagEntityService;
+
+    @Autowired
+    private ProblemValidator problemValidator;
 
     /**
      * @param file
@@ -220,9 +224,21 @@ public class ProblemFileManager {
 
             Constants.JudgeMode judgeMode = Constants.JudgeMode.getJudgeMode(importProblemVo.getJudgeMode());
             if (judgeMode == null) {
+                judgeMode = Constants.JudgeMode.getJudgeMode(problem.getJudgeMode());
+            }
+            if (judgeMode == null) {
                 problemDto.setJudgeMode(Constants.JudgeMode.DEFAULT.getMode());
             } else {
                 problemDto.setJudgeMode(judgeMode.getMode());
+            }
+            problem.setJudgeMode(problemDto.getJudgeMode());
+            if (judgeMode == Constants.JudgeMode.MULTI_PASS) {
+                try {
+                    problemValidator.validateMultiPassConfig(problem);
+                } catch (StatusFailException e) {
+                    FileUtil.del(fileDir);
+                    throw e;
+                }
             }
             problemDTOS.add(problemDto);
         }

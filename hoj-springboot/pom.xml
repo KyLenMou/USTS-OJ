@@ -41,8 +41,8 @@
     <!--版本控制-->
     <properties>
         <skipTests>true</skipTests>
-        <project.bulid.sourceEncoding>UTF-8</project.bulid.sourceEncoding>
-        <maven.compiler.sourse>8</maven.compiler.sourse>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <maven.compiler.source>8</maven.compiler.source>
         <maven.compiler.target>8</maven.compiler.target>
         <junit.version>4.12</junit.version>
         <lombok.version>1.16.10</lombok.version>

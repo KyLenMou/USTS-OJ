@@ -296,6 +296,7 @@ export const m = {
   Status: 'Status',
   Information: 'Information',
   Time_Limit: 'Time Limit',
+  Time_Limit_Per_Pass: ' (Per Pass)',
   Memory_Limit: 'Memory Limit',
   Other: 'Other',
   Created: 'Created By',
