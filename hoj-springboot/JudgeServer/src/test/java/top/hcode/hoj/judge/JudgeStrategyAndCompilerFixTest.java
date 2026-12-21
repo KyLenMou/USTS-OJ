@@ -22,6 +22,12 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.util.Collections;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -200,5 +206,97 @@ public class JudgeStrategyAndCompilerFixTest {
         } finally {
             cn.hutool.core.io.FileUtil.del(problemDir);
         }
+    }
+
+    @Test
+    public void pinnedMultiPassValidatorSurvivesConcurrentUpdatesAndIsCleanedAfterRelease() throws Exception {
+        File problemDir = Files.createTempDirectory("mp-concurrent-pin-test").toFile();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        Long pid = 9001L;
+        try {
+            long baseTime = 1_700_000_000_000L;
+            File v1 = createFakeValidatorDir(problemDir, "v1", baseTime);
+
+            AtomicReference<File> pinA = new AtomicReference<>();
+            AtomicReference<File> pinB = new AtomicReference<>();
+            CountDownLatch bothPinned = new CountDownLatch(2);
+            CountDownLatch allowARelease = new CountDownLatch(1);
+            CountDownLatch aReleased = new CountDownLatch(1);
+            CountDownLatch allowBRelease = new CountDownLatch(1);
+
+            // 提交 S1a 先编译并锁定 v1
+            JudgeStrategy.pinCompiledMultiPassValidatorDir(pid, v1, pinA);
+            assertEquals(v1, pinA.get());
+
+            // 提交 S1b 通过缓存命中并发锁定同一个 v1
+            boolean pinnedExisting = JudgeStrategy.tryPinExistingMultiPassValidatorDir(
+                    pid, v1, new File(v1, "validator").getPath(), new File(v1, "version").getPath(), "v1", pinB);
+            assertTrue(pinnedExisting);
+            assertEquals(v1, pinB.get());
+
+            Future<Boolean> subA = pool.submit(() -> {
+                bothPinned.countDown();
+                assertTrue(allowARelease.await(10, TimeUnit.SECONDS));
+                boolean stillReadableBeforeRelease = new File(v1, "validator").isFile();
+                JudgeStrategy.releaseMultiPassValidatorDir(pid, pinA.get());
+                aReleased.countDown();
+                return stillReadableBeforeRelease;
+            });
+
+            Future<Boolean> subB = pool.submit(() -> {
+                bothPinned.countDown();
+                assertTrue(allowBRelease.await(10, TimeUnit.SECONDS));
+                boolean stillReadableBeforeRelease = new File(v1, "validator").isFile();
+                JudgeStrategy.releaseMultiPassValidatorDir(pid, pinB.get());
+                return stillReadableBeforeRelease;
+            });
+
+            assertTrue(bothPinned.await(5, TimeUnit.SECONDS));
+
+            // 模拟同一道题在 S1a/S1b 运行期间连续更新并编译 4 个新版本（v2..v5）
+            File v2 = createFakeValidatorDir(problemDir, "v2", baseTime + 10_000L);
+            JudgeStrategy.pinCompiledMultiPassValidatorDir(pid, v2, null);
+            File v3 = createFakeValidatorDir(problemDir, "v3", baseTime + 20_000L);
+            JudgeStrategy.pinCompiledMultiPassValidatorDir(pid, v3, null);
+            File v4 = createFakeValidatorDir(problemDir, "v4", baseTime + 30_000L);
+            JudgeStrategy.pinCompiledMultiPassValidatorDir(pid, v4, null);
+            File v5 = createFakeValidatorDir(problemDir, "v5", baseTime + 40_000L);
+            JudgeStrategy.pinCompiledMultiPassValidatorDir(pid, v5, null);
+
+            // 运行中的旧版本 v1 必须存活，未被引用的旧版本 v2 已被清理，最新 3 版 v3..v5 保留
+            assertTrue(new File(v1, "validator").isFile(), "In-use v1 validator must not be deleted");
+            assertFalse(v2.exists(), "Unreferenced stale v2 should be cleaned up");
+            assertTrue(v3.exists());
+            assertTrue(v4.exists());
+            assertTrue(v5.exists());
+
+            // 释放第一个引用后，第二个提交仍在运行，v1 仍需保留
+            allowARelease.countDown();
+            assertTrue(aReleased.await(5, TimeUnit.SECONDS));
+            assertTrue(subA.get(5, TimeUnit.SECONDS));
+            assertTrue(new File(v1, "validator").isFile(), "v1 must stay alive while another submission still uses it");
+
+            // 最后一个使用 v1 的提交结束后，v1 应立即被回收，仅保留最新 3 个版本
+            allowBRelease.countDown();
+            assertTrue(subB.get(5, TimeUnit.SECONDS));
+            assertFalse(v1.exists(), "Stale v1 should be cleaned up once all active submissions finish");
+            assertTrue(v3.exists());
+            assertTrue(v4.exists());
+            assertTrue(v5.exists());
+        } finally {
+            pool.shutdownNow();
+            cn.hutool.core.io.FileUtil.del(problemDir);
+        }
+    }
+
+    private File createFakeValidatorDir(File problemDir, String version, long lastModified) throws Exception {
+        File dir = new File(problemDir, version);
+        assertTrue(dir.mkdirs());
+        File exe = new File(dir, "validator");
+        assertTrue(exe.createNewFile());
+        File ver = new File(dir, "version");
+        Files.write(ver.toPath(), version.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertTrue(dir.setLastModified(lastModified));
+        return dir;
     }
 }

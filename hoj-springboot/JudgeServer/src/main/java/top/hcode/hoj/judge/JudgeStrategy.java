@@ -26,12 +26,18 @@ import top.hcode.hoj.util.JudgeUtils;
 import javax.annotation.Resource;
 import java.io.File;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Slf4j(topic = "hoj")
 @Component
 public class JudgeStrategy {
 
     static final int MAX_RETAINED_MULTI_PASS_VERSIONS = 3;
+
+    private static final ConcurrentHashMap<Long, Object> MULTI_PASS_DIR_LIFECYCLE_LOCKS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Integer> ACTIVE_MULTI_PASS_DIR_REFS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Long, String> LATEST_MULTI_PASS_VERSION_DIRS = new ConcurrentHashMap<>();
 
     @Resource
     private JudgeEntityService judgeEntityService;
@@ -53,6 +59,7 @@ public class JudgeStrategy {
         HashMap<String, Object> result = new HashMap<>();
         // 编译好的临时代码文件id
         String userFileId = null;
+        AtomicReference<File> pinnedMultiPassDir = new AtomicReference<>();
         try {
             // 对用户源代码进行编译 获取tmpfs中的fileId
             LanguageConfig languageConfig = languageConfigLoader.getLanguageConfigByName(judge.getLanguage());
@@ -73,7 +80,7 @@ public class JudgeStrategy {
                     problem.getJudgeCaseMode());
 
             // 检查是否为spj或者interactive，同时是否有对应编译完成的文件，若不存在，就先编译生成该文件，同时也要检查版本
-            boolean isOk = checkOrCompileExtraProgram(problem);
+            boolean isOk = checkOrCompileExtraProgram(problem, pinnedMultiPassDir);
             if (!isOk) {
                 result.put("code", Constants.Judge.STATUS_SYSTEM_ERROR.getStatus());
                 result.put("errMsg", "The special judge or interactive program code does not exist.");
@@ -137,7 +144,9 @@ public class JudgeStrategy {
                     problem.getId(),
                     e);
         } finally {
-
+            if (pinnedMultiPassDir.get() != null) {
+                releaseMultiPassValidatorDir(problem.getId(), pinnedMultiPassDir.get());
+            }
             // 删除tmpfs内存中的用户代码可执行文件
             if (!StringUtils.isEmpty(userFileId)) {
                 SandboxRun.delFile(userFileId);
@@ -200,6 +209,10 @@ public class JudgeStrategy {
     }
 
     private Boolean checkOrCompileExtraProgram(Problem problem) throws CompileError, SystemError {
+        return checkOrCompileExtraProgram(problem, null);
+    }
+
+    private Boolean checkOrCompileExtraProgram(Problem problem, AtomicReference<File> pinnedMultiPassDir) throws CompileError, SystemError {
 
         Constants.JudgeMode judgeMode = Constants.JudgeMode.getJudgeMode(problem.getJudgeMode());
         if (judgeMode == Constants.JudgeMode.DEFAULT) {
@@ -288,33 +301,23 @@ public class JudgeStrategy {
                         String msg = "Unsupported multi-pass validator language:" + problem.getSpjLanguage();
                         throw new SystemError(msg, msg, msg);
                     }
-                    String multiPassDir = Compiler.getMultiPassValidatorDir(problem.getId(), currentVersion);
-                    programFilePath = multiPassDir + File.separator + languageConfig.getExeName();
+                    File multiPassDir = new File(Compiler.getMultiPassValidatorDir(problem.getId(), currentVersion));
+                    programFilePath = new File(multiPassDir, languageConfig.getExeName()).getPath();
+                    programVersionPath = new File(multiPassDir, "version").getPath();
 
-                    programVersionPath = multiPassDir + File.separator + "version";
-
-                    if (!FileUtil.exist(programFilePath) || !FileUtil.exist(programVersionPath)) {
-                        boolean isCompileMultiPass = Compiler.compileMultiPass(problem.getSpjCode(), problem.getId(), currentVersion,
-                                problem.getSpjLanguage(), JudgeUtils.getProblemExtraFileMap(problem, "judge"));
-                        FileWriter fileWriter = new FileWriter(programVersionPath);
-                        fileWriter.write(currentVersion);
-                        cleanupOldMultiPassValidatorDirs(new File(multiPassDir));
-                        return isCompileMultiPass;
+                    if (tryPinExistingMultiPassValidatorDir(problem.getId(), multiPassDir, programFilePath,
+                            programVersionPath, currentVersion, pinnedMultiPassDir)) {
+                        return true;
                     }
 
-                    FileReader multiPassVersionFileReader = new FileReader(programVersionPath);
-                    String recordMultiPassVersion = multiPassVersionFileReader.readString();
-
-                    if (!Objects.equals(currentVersion, recordMultiPassVersion)) {
-                        boolean isCompileMultiPass = Compiler.compileMultiPass(problem.getSpjCode(), problem.getId(), currentVersion,
-                                problem.getSpjLanguage(), JudgeUtils.getProblemExtraFileMap(problem, "judge"));
+                    boolean isCompileMultiPass = Compiler.compileMultiPass(problem.getSpjCode(), problem.getId(), currentVersion,
+                            problem.getSpjLanguage(), JudgeUtils.getProblemExtraFileMap(problem, "judge"));
+                    if (isCompileMultiPass) {
                         FileWriter fileWriter = new FileWriter(programVersionPath);
                         fileWriter.write(currentVersion);
-                        cleanupOldMultiPassValidatorDirs(new File(multiPassDir));
-                        return isCompileMultiPass;
+                        pinCompiledMultiPassValidatorDir(problem.getId(), multiPassDir, pinnedMultiPassDir);
                     }
-
-                    break;
+                    return isCompileMultiPass;
                 default:
                     throw new RuntimeException("The problem mode is error:" + judgeMode);
             }
@@ -323,11 +326,73 @@ public class JudgeStrategy {
         }
     }
 
+    private static Object getMultiPassDirLifecycleLock(Long pid) {
+        long key = pid != null ? pid : -1L;
+        return MULTI_PASS_DIR_LIFECYCLE_LOCKS.computeIfAbsent(key, k -> new Object());
+    }
+
+    private static String normalizeDirKey(File dir) {
+        return dir.toPath().toAbsolutePath().normalize().toString();
+    }
+
+    static boolean tryPinExistingMultiPassValidatorDir(Long pid,
+                                                       File multiPassDir,
+                                                       String programFilePath,
+                                                       String programVersionPath,
+                                                       String currentVersion,
+                                                       AtomicReference<File> pinnedMultiPassDir) {
+        synchronized (getMultiPassDirLifecycleLock(pid)) {
+            if (!FileUtil.exist(programFilePath) || !FileUtil.exist(programVersionPath)) {
+                return false;
+            }
+            String recordMultiPassVersion = new FileReader(programVersionPath).readString();
+            if (!Objects.equals(currentVersion, recordMultiPassVersion)) {
+                return false;
+            }
+            if (pinnedMultiPassDir != null) {
+                ACTIVE_MULTI_PASS_DIR_REFS.merge(normalizeDirKey(multiPassDir), 1, Integer::sum);
+                pinnedMultiPassDir.set(multiPassDir);
+            }
+            return true;
+        }
+    }
+
+    static void pinCompiledMultiPassValidatorDir(Long pid, File multiPassDir, AtomicReference<File> pinnedMultiPassDir) {
+        synchronized (getMultiPassDirLifecycleLock(pid)) {
+            if (pid != null) {
+                LATEST_MULTI_PASS_VERSION_DIRS.put(pid, multiPassDir.getName());
+            }
+            if (pinnedMultiPassDir != null) {
+                ACTIVE_MULTI_PASS_DIR_REFS.merge(normalizeDirKey(multiPassDir), 1, Integer::sum);
+                pinnedMultiPassDir.set(multiPassDir);
+            }
+            cleanupOldMultiPassValidatorDirsLocked(multiPassDir.getParentFile(), multiPassDir.getName());
+        }
+    }
+
+    static void releaseMultiPassValidatorDir(Long pid, File versionDir) {
+        if (versionDir == null) {
+            return;
+        }
+        synchronized (getMultiPassDirLifecycleLock(pid)) {
+            String dirKey = normalizeDirKey(versionDir);
+            Integer remaining = ACTIVE_MULTI_PASS_DIR_REFS.computeIfPresent(dirKey,
+                    (k, count) -> count > 1 ? count - 1 : null);
+            if (remaining == null) {
+                String latestName = pid != null ? LATEST_MULTI_PASS_VERSION_DIRS.get(pid) : null;
+                cleanupOldMultiPassValidatorDirsLocked(versionDir.getParentFile(), latestName);
+            }
+        }
+    }
+
     static void cleanupOldMultiPassValidatorDirs(File currentVersionDir) {
         if (currentVersionDir == null) {
             return;
         }
-        File problemDir = currentVersionDir.getParentFile();
+        cleanupOldMultiPassValidatorDirsLocked(currentVersionDir.getParentFile(), currentVersionDir.getName());
+    }
+
+    private static void cleanupOldMultiPassValidatorDirsLocked(File problemDir, String protectedVersionName) {
         if (problemDir == null || !problemDir.isDirectory()) {
             return;
         }
@@ -335,20 +400,27 @@ public class JudgeStrategy {
         if (children == null || children.length <= MAX_RETAINED_MULTI_PASS_VERSIONS) {
             return;
         }
-        String currentName = currentVersionDir.getName();
         List<File> otherDirs = new ArrayList<>();
+        boolean hasProtected = false;
         for (File dir : children) {
-            if (!currentName.equals(dir.getName())) {
+            if (protectedVersionName != null && protectedVersionName.equals(dir.getName())) {
+                hasProtected = true;
+            } else {
                 otherDirs.add(dir);
             }
         }
-        int maxOthersToKeep = MAX_RETAINED_MULTI_PASS_VERSIONS - 1;
+        int maxOthersToKeep = hasProtected
+                ? MAX_RETAINED_MULTI_PASS_VERSIONS - 1
+                : MAX_RETAINED_MULTI_PASS_VERSIONS;
         if (otherDirs.size() <= maxOthersToKeep) {
             return;
         }
         otherDirs.sort(Comparator.comparingLong(File::lastModified).reversed());
         for (int i = maxOthersToKeep; i < otherDirs.size(); i++) {
             File stale = otherDirs.get(i);
+            if (ACTIVE_MULTI_PASS_DIR_REFS.getOrDefault(normalizeDirKey(stale), 0) > 0) {
+                continue;
+            }
             try {
                 FileUtil.del(stale);
             } catch (Exception e) {

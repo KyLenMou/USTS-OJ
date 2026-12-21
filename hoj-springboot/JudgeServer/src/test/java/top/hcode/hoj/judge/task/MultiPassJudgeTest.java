@@ -1,5 +1,6 @@
 package top.hcode.hoj.judge.task;
 
+import cn.hutool.core.io.FileUtil;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import org.junit.jupiter.api.Test;
@@ -10,7 +11,11 @@ import top.hcode.hoj.judge.entity.JudgeGlobalDTO;
 import top.hcode.hoj.judge.entity.LanguageConfig;
 import top.hcode.hoj.util.Constants;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -654,6 +659,222 @@ public class MultiPassJudgeTest {
         assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), validatorHangResult.getInt("status"));
         assertTrue(validatorHangResult.getStr("errMsg").contains("Validator exceeded the wall-clock limit"));
         assertTrue(validatorHangSandbox.deletedFiles.contains("val-timeout-fb"));
+    }
+
+    @Test
+    public void normalModeWrapperAndFileTransferErrorsReturnSystemError() throws Exception {
+        // 1) 通过 MultiPassJudge 验证：即使沙箱报 fileError 或脚本写出 mp_wrapper_error.txt，也不会误判 AC
+        RecordingSandboxClient fileErrorClient = new RecordingSandboxClient();
+        fileErrorClient.enqueueUser(userResult("Accepted", 0, 30, 2048, "u_out_fe"));
+        JSONArray feVal = validatorResult("Nonzero Exit Status", 42, null, "fb_fe", null, null);
+        feVal.getJSONObject(0).set("fileError", new JSONArray().put(
+                new JSONObject().set("name", "nextpass.in").set("type", "CopyOutSizeExceeded")));
+        fileErrorClient.enqueueValidator(feVal);
+
+        JSONObject feRes = new MultiPassJudge(fileErrorClient).judge(createJudgeDTO(), createJudgeGlobalDTO(2));
+        assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), feRes.getInt("status"));
+        assertAllDeletedExactlyOnce(fileErrorClient.deleteCounts, "u_out_fe", "fb_fe");
+
+        if (!new File("/bin/sh").canExecute()) {
+            return;
+        }
+
+        // 2) 真实执行普通模式 wrapper：损坏的 feedback_in.tar 必须阻止校验器运行并判 SE（不得误判 AC）
+        WrapperExecResult corruptRes = runWrapperScript(SandboxRun.MP_WRAPPER_SCRIPT, false, true,
+                "touch \"$3/validator_ran\"\nexit 42\n", false);
+        assertEquals(125, corruptRes.exitCode);
+        assertFalse(corruptRes.validatorRan, "Corrupted feedback_in.tar must abort before running validator");
+        assertNotNull(corruptRes.wrapperError);
+        assertTrue(corruptRes.wrapperError.contains("Failed to extract feedback_in.tar"));
+        assertFalse(corruptRes.nextPassExists);
+        assertFalse(corruptRes.feedbackOutExists);
+
+        RecordingSandboxClient corruptClient = new RecordingSandboxClient();
+        corruptClient.enqueueUser(userResult("Accepted", 0, 20, 2048, "u_out_corrupt"));
+        corruptClient.enqueueValidator(toValidatorResult(corruptRes));
+        JSONObject corruptJudgeRes = new MultiPassJudge(corruptClient).judge(createJudgeDTO(), createJudgeGlobalDTO(2));
+        assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), corruptJudgeRes.getInt("status"));
+        assertTrue(corruptJudgeRes.getStr("errMsg").contains("Failed to extract feedback_in.tar"));
+
+        // 3) 真实执行普通模式 wrapper：移交 nextpass.in 失败（目录而非普通文件）必须判 SE
+        WrapperExecResult handoffRes = runWrapperScript(SandboxRun.MP_WRAPPER_SCRIPT, false, false,
+                "mkdir -p \"$3/nextpass.in\"\nexit 42\n", false);
+        assertEquals(125, handoffRes.exitCode);
+        assertNotNull(handoffRes.wrapperError);
+        assertTrue(handoffRes.wrapperError.contains("nextpass.in"));
+
+        RecordingSandboxClient handoffClient = new RecordingSandboxClient();
+        handoffClient.enqueueUser(userResult("Accepted", 0, 20, 2048, "u_out_handoff"));
+        handoffClient.enqueueValidator(toValidatorResult(handoffRes));
+        JSONObject handoffJudgeRes = new MultiPassJudge(handoffClient).judge(createJudgeDTO(), createJudgeGlobalDTO(2));
+        assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), handoffJudgeRes.getInt("status"));
+        assertTrue(handoffJudgeRes.getStr("errMsg").contains("nextpass.in"));
+
+        // 4) 真实执行普通模式 wrapper：打包 feedback_out.tar 失败必须判 SE
+        WrapperExecResult archiveRes = runWrapperScript(SandboxRun.MP_WRAPPER_SCRIPT, false, false,
+                "printf 'state' > \"$3/state.txt\"\nexit 42\n", true);
+        assertEquals(125, archiveRes.exitCode);
+        assertNotNull(archiveRes.wrapperError);
+        assertTrue(archiveRes.wrapperError.contains("Failed to archive feedback_out.tar"));
+
+        RecordingSandboxClient archiveClient = new RecordingSandboxClient();
+        archiveClient.enqueueUser(userResult("Accepted", 0, 20, 2048, "u_out_archive"));
+        archiveClient.enqueueValidator(toValidatorResult(archiveRes));
+        JSONObject archiveJudgeRes = new MultiPassJudge(archiveClient).judge(createJudgeDTO(), createJudgeGlobalDTO(2));
+        assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), archiveJudgeRes.getInt("status"));
+        assertTrue(archiveJudgeRes.getStr("errMsg").contains("Failed to archive feedback_out.tar"));
+    }
+
+    @Test
+    public void interactiveModeWrapperAndFileTransferErrorsReturnSystemError() throws Exception {
+        // 1) 交互模式沙箱报 fileError 必须判 SE 并回收缓存
+        InteractiveStubClient feSandbox = new InteractiveStubClient();
+        JSONObject feVal = validatorResult("Nonzero Exit Status", 42, null, "ifb_fe", null, null).getJSONObject(0);
+        feVal.set("fileError", new JSONArray().put(
+                new JSONObject().set("name", "feedback_out.tar").set("type", "CopyOutSizeExceeded")));
+        feSandbox.enqueuePair(userResult("Accepted", 0, 25, 2048, null).getJSONObject(0), feVal);
+        JSONObject feRes = judgeInteractive(feSandbox);
+        assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), feRes.getInt("status"));
+        assertTrue(feSandbox.deletedFiles.contains("ifb_fe"));
+
+        if (!new File("/bin/sh").canExecute()) {
+            return;
+        }
+
+        // 2) 真实执行交互模式 wrapper：损坏的 feedback_in.tar 必须阻止校验器运行并判 SE（即使选手因 EOF 非 0 退出也不判 RE/AC）
+        WrapperExecResult corruptRes = runWrapperScript(SandboxRun.MP_INTERACTIVE_WRAPPER_SCRIPT, true, true,
+                "touch \"$3/validator_ran\"\nexit 42\n", false);
+        assertEquals(125, corruptRes.exitCode);
+        assertFalse(corruptRes.validatorRan, "Corrupted feedback_in.tar must abort before running interactive validator");
+        assertNotNull(corruptRes.wrapperError);
+        assertTrue(corruptRes.wrapperError.contains("Failed to extract feedback_in.tar"));
+
+        InteractiveStubClient corruptSandbox = new InteractiveStubClient();
+        corruptSandbox.enqueuePair(
+                userResult("Nonzero Exit Status", 1, 5, 2048, null).getJSONObject(0),
+                toValidatorResult(corruptRes).getJSONObject(0)
+        );
+        JSONObject corruptJudgeRes = judgeInteractive(corruptSandbox);
+        assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), corruptJudgeRes.getInt("status"));
+        assertTrue(corruptJudgeRes.getStr("errMsg").contains("Failed to extract feedback_in.tar"));
+
+        // 3) 真实执行交互模式 wrapper：移交 nextpass.in 失败必须判 SE
+        WrapperExecResult handoffRes = runWrapperScript(SandboxRun.MP_INTERACTIVE_WRAPPER_SCRIPT, true, false,
+                "mkdir -p \"$3/nextpass.in\"\nexit 42\n", false);
+        assertEquals(125, handoffRes.exitCode);
+        assertNotNull(handoffRes.wrapperError);
+        assertTrue(handoffRes.wrapperError.contains("nextpass.in"));
+
+        InteractiveStubClient handoffSandbox = new InteractiveStubClient();
+        handoffSandbox.enqueuePair(
+                userResult("Accepted", 0, 15, 2048, null).getJSONObject(0),
+                toValidatorResult(handoffRes).getJSONObject(0)
+        );
+        JSONObject handoffJudgeRes = judgeInteractive(handoffSandbox);
+        assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), handoffJudgeRes.getInt("status"));
+        assertTrue(handoffJudgeRes.getStr("errMsg").contains("nextpass.in"));
+
+        // 4) 真实执行交互模式 wrapper：打包 feedback_out.tar 失败必须判 SE
+        WrapperExecResult archiveRes = runWrapperScript(SandboxRun.MP_INTERACTIVE_WRAPPER_SCRIPT, true, false,
+                "printf 'state' > \"$3/state.txt\"\nexit 42\n", true);
+        assertEquals(125, archiveRes.exitCode);
+        assertNotNull(archiveRes.wrapperError);
+        assertTrue(archiveRes.wrapperError.contains("Failed to archive feedback_out.tar"));
+
+        InteractiveStubClient archiveSandbox = new InteractiveStubClient();
+        archiveSandbox.enqueuePair(
+                userResult("Accepted", 0, 15, 2048, null).getJSONObject(0),
+                toValidatorResult(archiveRes).getJSONObject(0)
+        );
+        JSONObject archiveJudgeRes = judgeInteractive(archiveSandbox);
+        assertEquals(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), archiveJudgeRes.getInt("status"));
+        assertTrue(archiveJudgeRes.getStr("errMsg").contains("Failed to archive feedback_out.tar"));
+    }
+
+    private static class WrapperExecResult {
+        int exitCode;
+        String wrapperError;
+        boolean validatorRan;
+        boolean nextPassExists;
+        boolean feedbackOutExists;
+    }
+
+    private WrapperExecResult runWrapperScript(String templateScript,
+                                               boolean interactive,
+                                               boolean corruptFeedbackIn,
+                                               String validatorBody,
+                                               boolean blockFeedbackOutTar) throws Exception {
+        File workDir = Files.createTempDirectory("mp-wrapper-test").toFile();
+        try {
+            String dirPath = workDir.getAbsolutePath();
+            String adaptedScript = templateScript.replace("/w", dirPath);
+            File wrapperFile = new File(workDir, "wrapper.sh");
+            Files.write(wrapperFile.toPath(), adaptedScript.getBytes(StandardCharsets.UTF_8));
+
+            File validatorFile = new File(workDir, "validator.sh");
+            String validatorScript = "#!/bin/sh\n" + validatorBody;
+            Files.write(validatorFile.toPath(), validatorScript.getBytes(StandardCharsets.UTF_8));
+            assertTrue(validatorFile.setExecutable(true));
+
+            File passIn = new File(workDir, "pass.in");
+            File caseAns = new File(workDir, "case.ans");
+            File userOut = new File(workDir, "user.out");
+            Files.write(passIn.toPath(), "1 2\n".getBytes(StandardCharsets.UTF_8));
+            Files.write(caseAns.toPath(), "3\n".getBytes(StandardCharsets.UTF_8));
+            Files.write(userOut.toPath(), "3\n".getBytes(StandardCharsets.UTF_8));
+
+            if (corruptFeedbackIn) {
+                Files.write(new File(workDir, "feedback_in.tar").toPath(),
+                        "not-a-valid-tar-archive".getBytes(StandardCharsets.UTF_8));
+            }
+            if (blockFeedbackOutTar) {
+                assertTrue(new File(workDir, "feedback_out.tar").mkdir());
+            }
+
+            List<String> cmd = new ArrayList<>();
+            cmd.add("/bin/sh");
+            cmd.add(wrapperFile.getAbsolutePath());
+            cmd.add(validatorFile.getAbsolutePath());
+            cmd.add(passIn.getAbsolutePath());
+            cmd.add(caseAns.getAbsolutePath());
+            if (!interactive) {
+                cmd.add(userOut.getAbsolutePath());
+            }
+
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.redirectErrorStream(false);
+            Process proc = pb.start();
+            assertTrue(proc.waitFor(10, TimeUnit.SECONDS), "Wrapper script timed out");
+
+            WrapperExecResult result = new WrapperExecResult();
+            result.exitCode = proc.exitValue();
+            File errFile = new File(workDir, SandboxRun.MP_WRAPPER_ERROR_FILE);
+            if (errFile.isFile()) {
+                result.wrapperError = new String(Files.readAllBytes(errFile.toPath()), StandardCharsets.UTF_8).trim();
+            }
+            result.validatorRan = new File(workDir, "feedback/validator_ran").exists();
+            result.nextPassExists = new File(workDir, "nextpass.in").isFile();
+            result.feedbackOutExists = new File(workDir, "feedback_out.tar").isFile();
+            return result;
+        } finally {
+            FileUtil.del(workDir);
+        }
+    }
+
+    private JSONArray toValidatorResult(WrapperExecResult execRes) {
+        String status = execRes.exitCode == 0 ? "Accepted" : "Nonzero Exit Status";
+        JSONArray arr = validatorResult(
+                status,
+                execRes.exitCode,
+                execRes.nextPassExists ? "next_unexpected" : null,
+                execRes.feedbackOutExists ? "fb_unexpected" : null,
+                null,
+                null
+        );
+        if (execRes.wrapperError != null) {
+            arr.getJSONObject(0).getJSONObject("files").set(SandboxRun.MP_WRAPPER_ERROR_FILE, execRes.wrapperError);
+        }
+        return arr;
     }
 
     private JSONObject judgeInteractive(InteractiveStubClient sandbox) throws SystemError {

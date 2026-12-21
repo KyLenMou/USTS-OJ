@@ -80,47 +80,80 @@ public class SandboxRun {
 
     private static final int STDIO_SIZE_MB = 32;
 
+    public static final String MP_WRAPPER_ERROR_FILE = "mp_wrapper_error.txt";
+
     public static final String MP_WRAPPER_SCRIPT =
             "#!/bin/sh\n" +
-            "mkdir -p /w/feedback\n" +
-            "if [ -f /w/feedback_in.tar ]; then\n" +
-            "    tar -xf /w/feedback_in.tar -C /w/feedback\n" +
+            "fail() {\n" +
+            "    printf '%s\\n' \"$1\" > /w/" + MP_WRAPPER_ERROR_FILE + " 2>/dev/null || true\n" +
+            "    printf '%s\\n' \"$1\" >&2\n" +
+            "    rm -f /w/nextpass.in /w/feedback_out.tar 2>/dev/null || true\n" +
+            "    exit 125\n" +
+            "}\n" +
+            "mkdir -p /w/feedback || fail \"Failed to create feedback directory\"\n" +
+            "if [ -e /w/feedback_in.tar ] || [ -L /w/feedback_in.tar ]; then\n" +
+            "    tar -xf /w/feedback_in.tar -C /w/feedback || fail \"Failed to extract feedback_in.tar\"\n" +
             "fi\n" +
-            "rm -f /w/feedback/nextpass.in\n" +
+            "rm -f /w/feedback/nextpass.in || fail \"Failed to clean stale nextpass.in\"\n" +
             "\"$1\" \"$2\" \"$3\" /w/feedback/ < \"$4\"\n" +
             "rc=$?\n" +
-            "if [ -f /w/feedback/nextpass.in ]; then\n" +
-            "    mv /w/feedback/nextpass.in /w/nextpass.in\n" +
+            "if [ -e /w/feedback/nextpass.in ] || [ -L /w/feedback/nextpass.in ]; then\n" +
+            "    if [ ! -f /w/feedback/nextpass.in ] || [ -L /w/feedback/nextpass.in ]; then\n" +
+            "        fail \"Invalid nextpass.in: not a regular file\"\n" +
+            "    fi\n" +
+            "    mv /w/feedback/nextpass.in /w/nextpass.in || fail \"Failed to hand off nextpass.in\"\n" +
             "fi\n" +
-            "if [ -f /w/feedback/judgemessage.txt ]; then\n" +
-            "    cp /w/feedback/judgemessage.txt /w/judgemessage.txt\n" +
+            "if [ -e /w/feedback/judgemessage.txt ] || [ -L /w/feedback/judgemessage.txt ]; then\n" +
+            "    if [ ! -f /w/feedback/judgemessage.txt ] || [ -L /w/feedback/judgemessage.txt ]; then\n" +
+            "        fail \"Invalid judgemessage.txt: not a regular file\"\n" +
+            "    fi\n" +
+            "    cp /w/feedback/judgemessage.txt /w/judgemessage.txt || fail \"Failed to copy judgemessage.txt\"\n" +
             "fi\n" +
-            "if [ -f /w/feedback/teammessage.txt ]; then\n" +
-            "    cp /w/feedback/teammessage.txt /w/teammessage.txt\n" +
+            "if [ -e /w/feedback/teammessage.txt ] || [ -L /w/feedback/teammessage.txt ]; then\n" +
+            "    if [ ! -f /w/feedback/teammessage.txt ] || [ -L /w/feedback/teammessage.txt ]; then\n" +
+            "        fail \"Invalid teammessage.txt: not a regular file\"\n" +
+            "    fi\n" +
+            "    cp /w/feedback/teammessage.txt /w/teammessage.txt || fail \"Failed to copy teammessage.txt\"\n" +
             "fi\n" +
-            "tar -cf /w/feedback_out.tar -C /w/feedback .\n" +
+            "tar -cf /w/feedback_out.tar -C /w/feedback . || fail \"Failed to archive feedback_out.tar\"\n" +
             "exit $rc\n";
 
     public static final String MP_INTERACTIVE_WRAPPER_SCRIPT =
             "#!/bin/sh\n" +
-            "mkdir -p /w/feedback\n" +
-            "if [ -f /w/feedback_in.tar ]; then\n" +
-            "    tar -xf /w/feedback_in.tar -C /w/feedback >/dev/null\n" +
+            "fail() {\n" +
+            "    exec 1>/dev/null 0</dev/null\n" +
+            "    printf '%s\\n' \"$1\" > /w/" + MP_WRAPPER_ERROR_FILE + " 2>/dev/null || true\n" +
+            "    printf '%s\\n' \"$1\" >&2\n" +
+            "    rm -f /w/nextpass.in /w/feedback_out.tar 2>/dev/null || true\n" +
+            "    exit 125\n" +
+            "}\n" +
+            "mkdir -p /w/feedback || fail \"Failed to create feedback directory\"\n" +
+            "if [ -e /w/feedback_in.tar ] || [ -L /w/feedback_in.tar ]; then\n" +
+            "    tar -xf /w/feedback_in.tar -C /w/feedback >/dev/null || fail \"Failed to extract feedback_in.tar\"\n" +
             "fi\n" +
-            "rm -f /w/feedback/nextpass.in\n" +
+            "rm -f /w/feedback/nextpass.in || fail \"Failed to clean stale nextpass.in\"\n" +
             "\"$1\" \"$2\" \"$3\" /w/feedback/\n" +
             "rc=$?\n" +
             "exec 1>/dev/null 0</dev/null\n" +
-            "if [ -f /w/feedback/nextpass.in ]; then\n" +
-            "    mv /w/feedback/nextpass.in /w/nextpass.in\n" +
+            "if [ -e /w/feedback/nextpass.in ] || [ -L /w/feedback/nextpass.in ]; then\n" +
+            "    if [ ! -f /w/feedback/nextpass.in ] || [ -L /w/feedback/nextpass.in ]; then\n" +
+            "        fail \"Invalid nextpass.in: not a regular file\"\n" +
+            "    fi\n" +
+            "    mv /w/feedback/nextpass.in /w/nextpass.in || fail \"Failed to hand off nextpass.in\"\n" +
             "fi\n" +
-            "if [ -f /w/feedback/judgemessage.txt ]; then\n" +
-            "    cp /w/feedback/judgemessage.txt /w/judgemessage.txt\n" +
+            "if [ -e /w/feedback/judgemessage.txt ] || [ -L /w/feedback/judgemessage.txt ]; then\n" +
+            "    if [ ! -f /w/feedback/judgemessage.txt ] || [ -L /w/feedback/judgemessage.txt ]; then\n" +
+            "        fail \"Invalid judgemessage.txt: not a regular file\"\n" +
+            "    fi\n" +
+            "    cp /w/feedback/judgemessage.txt /w/judgemessage.txt || fail \"Failed to copy judgemessage.txt\"\n" +
             "fi\n" +
-            "if [ -f /w/feedback/teammessage.txt ]; then\n" +
-            "    cp /w/feedback/teammessage.txt /w/teammessage.txt\n" +
+            "if [ -e /w/feedback/teammessage.txt ] || [ -L /w/feedback/teammessage.txt ]; then\n" +
+            "    if [ ! -f /w/feedback/teammessage.txt ] || [ -L /w/feedback/teammessage.txt ]; then\n" +
+            "        fail \"Invalid teammessage.txt: not a regular file\"\n" +
+            "    fi\n" +
+            "    cp /w/feedback/teammessage.txt /w/teammessage.txt || fail \"Failed to copy teammessage.txt\"\n" +
             "fi\n" +
-            "tar -cf /w/feedback_out.tar -C /w/feedback . >/dev/null\n" +
+            "tar -cf /w/feedback_out.tar -C /w/feedback . >/dev/null || fail \"Failed to archive feedback_out.tar\"\n" +
             "exit $rc\n";
 
     private SandboxRun() {
@@ -871,7 +904,7 @@ public class SandboxRun {
         }
         cmd.set("copyIn", copyIn);
 
-        cmd.set("copyOut", new JSONArray().put("stdout").put("stderr").put("judgemessage.txt?").put("teammessage.txt?"));
+        cmd.set("copyOut", new JSONArray().put("stdout").put("stderr").put("judgemessage.txt?").put("teammessage.txt?").put(MP_WRAPPER_ERROR_FILE + "?"));
         cmd.set("copyOutCached", new JSONArray().put("nextpass.in?").put("feedback_out.tar?"));
         cmd.set("copyOutMax", 64 * 1024 * 1024L);
 
@@ -983,7 +1016,7 @@ public class SandboxRun {
             valCopyIn.set("feedback_in.tar", new JSONObject().set("fileId", feedbackTarFileId));
         }
         valCmd.set("copyIn", valCopyIn);
-        valCmd.set("copyOut", new JSONArray().put("stderr").put("judgemessage.txt?").put("teammessage.txt?"));
+        valCmd.set("copyOut", new JSONArray().put("stderr").put("judgemessage.txt?").put("teammessage.txt?").put(MP_WRAPPER_ERROR_FILE + "?"));
         valCmd.set("copyOutCached", new JSONArray().put("nextpass.in?").put("feedback_out.tar?"));
         valCmd.set("copyOutMax", 64 * 1024 * 1024L);
 

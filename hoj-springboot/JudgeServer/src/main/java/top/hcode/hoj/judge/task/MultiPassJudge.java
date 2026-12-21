@@ -131,6 +131,13 @@ public class MultiPassJudge extends AbstractJudge {
                         maxTime = Math.max(maxTime, passTime);
                         maxMemory = Math.max(maxMemory, passMemory);
 
+                        // 跨轮脚本或沙箱文件回传异常一律归因于系统错误，避免覆盖为选手 RE 或误判 AC
+                        JSONObject wrapperOrFileError = checkValidatorWrapperOrFileError(
+                                pass, judgeGlobalDTO, valRes, maxTime, maxMemory);
+                        if (wrapperOrFileError != null) {
+                            return wrapperOrFileError;
+                        }
+
                         // 使用同一时钟上的沙箱事件合并两端判定。
                         JSONObject userFailure = checkInteractiveUserPassFailure(
                                 pass, passResult, userRes, valRes, judgeGlobalDTO, maxTime, maxMemory);
@@ -171,6 +178,17 @@ public class MultiPassJudge extends AbstractJudge {
                         }
 
                         valRes = (JSONObject) validatorResultList.get(0);
+                        JSONObject cacheIds = valRes.getJSONObject("fileIds");
+                        if (cacheIds != null) {
+                            passScope.track(cacheIds.getStr("nextpass.in"));
+                            passScope.track(cacheIds.getStr("feedback_out.tar"));
+                        }
+
+                        JSONObject wrapperOrFileError = checkValidatorWrapperOrFileError(
+                                pass, judgeGlobalDTO, valRes, maxTime, maxMemory);
+                        if (wrapperOrFileError != null) {
+                            return wrapperOrFileError;
+                        }
                     }
                     JSONObject valFileIds = valRes.getJSONObject("fileIds");
                     String newNextInId = valFileIds != null ? valFileIds.getStr("nextpass.in") : null;
@@ -252,6 +270,32 @@ public class MultiPassJudge extends AbstractJudge {
 
         return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory,
                 "Multi-Pass judge exited unexpectedly.");
+    }
+
+    private JSONObject checkValidatorWrapperOrFileError(int pass,
+                                                        JudgeGlobalDTO judgeGlobalDTO,
+                                                        JSONObject valRes,
+                                                        long maxTime,
+                                                        long maxMemory) {
+        JSONObject valFiles = valRes.getJSONObject("files");
+        String wrapperError = valFiles != null ? valFiles.getStr(SandboxRun.MP_WRAPPER_ERROR_FILE) : null;
+        String judgeMessage = valFiles != null ? valFiles.getStr("judgemessage.txt") : null;
+        String valStderr = valFiles != null ? valFiles.getStr("stderr") : null;
+        if (!StringUtils.isEmpty(wrapperError)) {
+            String trimmedError = wrapperError.trim();
+            logJudgeDiagnostics(judgeGlobalDTO.getProblemId(), pass,
+                    "WRAPPER_ERROR(" + trimmedError + ")", judgeMessage, valStderr);
+            return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory,
+                    String.format("[Pass %d] Multi-Pass file handling failed: %s", pass, trimmedError));
+        }
+        JSONArray fileErrors = valRes.getJSONArray("fileError");
+        if (fileErrors != null && !fileErrors.isEmpty()) {
+            logJudgeDiagnostics(judgeGlobalDTO.getProblemId(), pass,
+                    "FILE_ERROR(" + fileErrors + ")", judgeMessage, valStderr);
+            return buildResult(Constants.Judge.STATUS_SYSTEM_ERROR.getStatus(), maxTime, maxMemory,
+                    String.format("[Pass %d] Multi-Pass sandbox file transfer failed.", pass));
+        }
+        return null;
     }
 
     private JSONObject checkInteractiveUserPassFailure(int pass,
