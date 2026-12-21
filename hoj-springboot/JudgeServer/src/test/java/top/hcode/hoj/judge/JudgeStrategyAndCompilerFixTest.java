@@ -426,6 +426,106 @@ public class JudgeStrategyAndCompilerFixTest {
         }
     }
 
+    @Test
+    public void malformedLaterTestCaseDoesNotRunTasksOrLeakValidatorPin() throws Exception {
+        File problemDir = Files.createTempDirectory("mp-malformed-case-pin-test").toFile();
+        ExecutorService pool = mock(ExecutorService.class);
+        Long pid = 9003L;
+        try {
+            long baseTime = 1_700_000_000_000L;
+            File v1 = createFakeValidatorDir(problemDir, "v1", baseTime);
+            File v1Validator = new File(v1, "validator");
+
+            AtomicReference<File> outerPin = new AtomicReference<>();
+            JudgeStrategy.pinCompiledMultiPassValidatorDir(pid, v1, outerPin);
+
+            LanguageConfigLoader loader = mock(LanguageConfigLoader.class);
+            MultiPassJudge multiPassJudge = mock(MultiPassJudge.class);
+
+            LanguageConfig userCfg = new LanguageConfig();
+            userCfg.setExeName("main");
+            userCfg.setRunCommand("/w/main");
+
+            LanguageConfig mpCfg = new LanguageConfig();
+            mpCfg.setExeName("validator");
+            mpCfg.setRunCommand("/w/validator");
+
+            when(loader.getLanguageConfigByName("C++")).thenReturn(userCfg);
+            when(loader.getLanguageConfigByName("MULTIPASS-C++")).thenReturn(mpCfg);
+
+            JudgeRun judgeRun = new JudgeRun() {
+                @Override
+                String resolveMultiPassValidatorPath(Problem problem, LanguageConfig multiPassConfig) {
+                    return v1Validator.getAbsolutePath();
+                }
+
+                @Override
+                ExecutorService getExecutorService() {
+                    return pool;
+                }
+            };
+            ReflectionTestUtils.setField(judgeRun, "languageConfigLoader", loader);
+            ReflectionTestUtils.setField(judgeRun, "multiPassJudge", multiPassJudge);
+
+            Problem problem = new Problem()
+                    .setId(pid)
+                    .setProblemId("P9003")
+                    .setType(Constants.Contest.TYPE_OI.getCode())
+                    .setTimeLimit(1000)
+                    .setMemoryLimit(256)
+                    .setStackLimit(128)
+                    .setJudgeMode(Constants.JudgeMode.MULTI_PASS.getMode())
+                    .setSpjLanguage("C++")
+                    .setCaseVersion("v1")
+                    .setMaxPasses(3)
+                    .setIsRemoveEndBlank(true)
+                    .setIsFileIO(false);
+
+            // 第 1 条测试点正常，第 2 条测试点格式错误导致任务列表组装阶段抛异常
+            JSONArray cases = new JSONArray();
+            cases.put(new JSONObject()
+                    .set("caseId", 1L)
+                    .set("inputName", "1.in")
+                    .set("outputName", "1.ans")
+                    .set("outputSize", 16L)
+                    .set("score", 50)
+                    .set("groupNum", 1));
+            cases.put("malformed-testcase-entry");
+            JSONObject testCasesInfo = new JSONObject().set("testCases", cases);
+
+            assertThrows(ClassCastException.class, () -> {
+                try {
+                    judgeRun.judgeAllCase(889L, problem, "C++", "/judge/test_case/problem_9003", testCasesInfo,
+                            "u_file_malformed", null, false, Constants.JudgeCaseMode.DEFAULT.getMode());
+                } finally {
+                    JudgeStrategy.releaseMultiPassValidatorDir(pid, outerPin.get());
+                }
+            });
+
+            // 确认没有任何任务提交或运行
+            verifyNoInteractions(pool);
+            verifyNoInteractions(multiPassJudge);
+
+            // 连续更新并编译到 v5，验证 v1 没有任何泄漏引用并能被正常回收
+            File v2 = createFakeValidatorDir(problemDir, "v2", baseTime + 10_000L);
+            JudgeStrategy.pinCompiledMultiPassValidatorDir(pid, v2, null);
+            File v3 = createFakeValidatorDir(problemDir, "v3", baseTime + 20_000L);
+            JudgeStrategy.pinCompiledMultiPassValidatorDir(pid, v3, null);
+            File v4 = createFakeValidatorDir(problemDir, "v4", baseTime + 30_000L);
+            JudgeStrategy.pinCompiledMultiPassValidatorDir(pid, v4, null);
+            File v5 = createFakeValidatorDir(problemDir, "v5", baseTime + 40_000L);
+            JudgeStrategy.pinCompiledMultiPassValidatorDir(pid, v5, null);
+
+            assertFalse(v1.exists(), "v1 must be reclaimed when task assembly failed before submission");
+            assertFalse(v2.exists());
+            assertTrue(v3.exists());
+            assertTrue(v4.exists());
+            assertTrue(v5.exists());
+        } finally {
+            cn.hutool.core.io.FileUtil.del(problemDir);
+        }
+    }
+
     private File createFakeValidatorDir(File problemDir, String version, long lastModified) throws Exception {
         File dir = new File(problemDir, version);
         assertTrue(dir.mkdirs());

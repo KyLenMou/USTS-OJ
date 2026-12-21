@@ -393,7 +393,7 @@ public class JudgeRun {
                 .testCaseOutputContent(testJudgeReq.getExpectedOutput())
                 .build();
 
-        TrackedFutureTask testJudgeFutureTask = new TrackedFutureTask(() -> testJudge.judge(judgeDTO, judgeGlobalDTO), null);
+        TrackedFutureTask testJudgeFutureTask = new TrackedFutureTask(() -> testJudge.judge(judgeDTO, judgeGlobalDTO), null, null);
 
         JSONObject judgeRes = SubmitTask2ThreadPool(testJudgeFutureTask);
         return TestJudgeRes.builder()
@@ -430,49 +430,60 @@ public class JudgeRun {
     }
 
     private TrackedFutureTask createTrackedTask(JudgeGlobalDTO judgeGlobalDTO, Callable<JSONObject> action) {
-        Runnable releasePin = null;
+        Long pinPid = null;
+        File validatorDir = null;
         if (judgeGlobalDTO != null
                 && judgeGlobalDTO.getJudgeMode() == Constants.JudgeMode.MULTI_PASS
                 && judgeGlobalDTO.getMultiPassValidatorPath() != null) {
-            Long pid = judgeGlobalDTO.getProblemId();
-            File validatorDir = new File(judgeGlobalDTO.getMultiPassValidatorPath()).getParentFile();
-            if (validatorDir != null) {
-                JudgeStrategy.retainMultiPassValidatorDir(pid, validatorDir);
-                releasePin = () -> JudgeStrategy.releaseMultiPassValidatorDir(pid, validatorDir);
-            }
+            pinPid = judgeGlobalDTO.getProblemId();
+            validatorDir = new File(judgeGlobalDTO.getMultiPassValidatorPath()).getParentFile();
         }
-        return new TrackedFutureTask(action, releasePin);
+        return new TrackedFutureTask(action, pinPid, validatorDir);
     }
 
     private static final class TrackedFutureTask {
-        private static final int STATE_PENDING = 0;
-        private static final int STATE_STARTED = 1;
-        private static final int STATE_CANCELLED = 2;
+        private static final int STATE_UNPINNED = 0;
+        private static final int STATE_PINNED = 1;
+        private static final int STATE_STARTED = 2;
+        private static final int STATE_CANCELLED = 3;
 
         final FutureTask<JSONObject> future;
-        private final AtomicInteger state = new AtomicInteger(STATE_PENDING);
-        private final Runnable releasePin;
+        private final AtomicInteger state = new AtomicInteger(STATE_UNPINNED);
+        private final Long pinPid;
+        private final File pinDir;
 
-        TrackedFutureTask(Callable<JSONObject> action, Runnable releasePin) {
-            this.releasePin = releasePin;
+        TrackedFutureTask(Callable<JSONObject> action, Long pinPid, File pinDir) {
+            this.pinPid = pinPid;
+            this.pinDir = pinDir;
             this.future = new FutureTask<>(() -> {
-                if (!state.compareAndSet(STATE_PENDING, STATE_STARTED)) {
+                if (!state.compareAndSet(STATE_PINNED, STATE_STARTED)) {
                     return null;
                 }
                 try {
                     return action.call();
                 } finally {
-                    if (this.releasePin != null) {
-                        this.releasePin.run();
-                    }
+                    releasePinIfConfigured();
                 }
             });
         }
 
+        void retainPin() {
+            if (pinDir != null) {
+                JudgeStrategy.retainMultiPassValidatorDir(pinPid, pinDir);
+            }
+            state.set(STATE_PINNED);
+        }
+
         void cancelAndReleaseIfUnstarted() {
             future.cancel(false);
-            if (state.compareAndSet(STATE_PENDING, STATE_CANCELLED) && releasePin != null) {
-                releasePin.run();
+            if (state.compareAndSet(STATE_PINNED, STATE_CANCELLED)) {
+                releasePinIfConfigured();
+            }
+        }
+
+        private void releasePinIfConfigured() {
+            if (pinDir != null) {
+                JudgeStrategy.releaseMultiPassValidatorDir(pinPid, pinDir);
             }
         }
     }
@@ -481,7 +492,8 @@ public class JudgeRun {
             throws InterruptedException, ExecutionException {
         boolean completed = false;
         try {
-            // 提交到线程池进行执行
+            // 提交前再获取任务级引用，确保受 try/finally 保护
+            trackedTask.retainPin();
             getExecutorService().submit(trackedTask.future);
             while (true) {
                 if (trackedTask.future.isDone() && !trackedTask.future.isCancelled()) {
@@ -504,8 +516,9 @@ public class JudgeRun {
             throws InterruptedException, ExecutionException {
         boolean completed = false;
         try {
-            // 提交到线程池进行执行
+            // 任务全部组装完成后，在受 try/finally 保护的提交阶段再逐个获取任务级引用
             for (TrackedFutureTask task : trackedTasks) {
+                task.retainPin();
                 getExecutorService().submit(task.future);
             }
             List<JSONObject> result = new LinkedList<>();
