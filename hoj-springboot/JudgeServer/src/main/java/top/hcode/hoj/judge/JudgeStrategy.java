@@ -370,6 +370,15 @@ public class JudgeStrategy {
         }
     }
 
+    static void retainMultiPassValidatorDir(Long pid, File versionDir) {
+        if (versionDir == null) {
+            return;
+        }
+        synchronized (getMultiPassDirLifecycleLock(pid)) {
+            ACTIVE_MULTI_PASS_DIR_REFS.merge(normalizeDirKey(versionDir), 1, Integer::sum);
+        }
+    }
+
     static void releaseMultiPassValidatorDir(Long pid, File versionDir) {
         if (versionDir == null) {
             return;

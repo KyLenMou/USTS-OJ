@@ -18,8 +18,11 @@ import top.hcode.hoj.util.ThreadPoolUtils;
 import javax.annotation.Resource;
 import java.io.File;
 import java.util.*;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * @Author: Himit_ZH
@@ -81,8 +84,7 @@ public class JudgeRun {
         LanguageConfig interactiveConfig = languageConfigLoader.getLanguageConfigByName("INTERACTIVE-" + problem.getSpjLanguage());
         LanguageConfig multiPassConfig = languageConfigLoader.getLanguageConfigByName("MULTIPASS-" + problem.getSpjLanguage());
         String multiPassValidatorPath = judgeMode == Constants.JudgeMode.MULTI_PASS && multiPassConfig != null
-                ? Compiler.getMultiPassValidatorDir(problem.getId(), problem.getCaseVersion())
-                  + File.separator + multiPassConfig.getExeName()
+                ? resolveMultiPassValidatorPath(problem, multiPassConfig)
                 : null;
 
         final AbstractJudge abstractJudge = getAbstractJudge(judgeMode);
@@ -140,7 +142,7 @@ public class JudgeRun {
                                                  String testCasesDir,
                                                  JudgeGlobalDTO judgeGlobalDTO,
                                                  AbstractJudge abstractJudge) throws ExecutionException, InterruptedException {
-        List<FutureTask<JSONObject>> futureTasks = new ArrayList<>();
+        List<TrackedFutureTask> futureTasks = new ArrayList<>();
         for (int index = 0; index < testcaseList.size(); index++) {
             JSONObject testcase = (JSONObject) testcaseList.get(index);
             // 将每个需要测试的线程任务加入任务列表中
@@ -172,7 +174,7 @@ public class JudgeRun {
                     .score(score)
                     .build();
 
-            futureTasks.add(new FutureTask<>(() -> {
+            futureTasks.add(createTrackedTask(judgeGlobalDTO, () -> {
                 JSONObject result = abstractJudge.judge(judgeDTO, judgeGlobalDTO);
                 result.set("caseId", caseId);
                 result.set("score", judgeDTO.getScore());
@@ -233,7 +235,7 @@ public class JudgeRun {
                     .score(score)
                     .build();
 
-            JSONObject judgeRes = SubmitTask2ThreadPool(new FutureTask<>(() -> {
+            JSONObject judgeRes = SubmitTask2ThreadPool(createTrackedTask(judgeGlobalDTO, () -> {
                 JSONObject result = abstractJudge.judge(judgeDTO, judgeGlobalDTO);
                 result.set("caseId", caseId);
                 result.set("score", judgeDTO.getScore());
@@ -314,7 +316,7 @@ public class JudgeRun {
             Iterator<JudgeDTO> iterator = entry.getValue().iterator();
             while (iterator.hasNext()) {
                 JudgeDTO judgeDTO = iterator.next();
-                JSONObject judgeRes = SubmitTask2ThreadPool(new FutureTask<>(() -> {
+                JSONObject judgeRes = SubmitTask2ThreadPool(createTrackedTask(judgeGlobalDTO, () -> {
                     JSONObject result = abstractJudge.judge(judgeDTO, judgeGlobalDTO);
                     result.set("caseId", judgeDTO.getProblemCaseId());
                     result.set("score", judgeDTO.getScore());
@@ -391,7 +393,7 @@ public class JudgeRun {
                 .testCaseOutputContent(testJudgeReq.getExpectedOutput())
                 .build();
 
-        FutureTask<JSONObject> testJudgeFutureTask = new FutureTask<>(() -> testJudge.judge(judgeDTO, judgeGlobalDTO));
+        TrackedFutureTask testJudgeFutureTask = new TrackedFutureTask(() -> testJudge.judge(judgeDTO, judgeGlobalDTO), null);
 
         JSONObject judgeRes = SubmitTask2ThreadPool(testJudgeFutureTask);
         return TestJudgeRes.builder()
@@ -418,44 +420,120 @@ public class JudgeRun {
         }
     }
 
-    private JSONObject SubmitTask2ThreadPool(FutureTask<JSONObject> futureTask)
-            throws InterruptedException, ExecutionException {
-        // 提交到线程池进行执行
-        ThreadPoolUtils.getInstance().getThreadPool().submit(futureTask);
-        while (true) {
-            if (futureTask.isDone() && !futureTask.isCancelled()) {
-                // 获取线程返回结果
-                return futureTask.get();
-            } else {
-                Thread.sleep(10); // 避免CPU高速运转，这里休息10毫秒
+    String resolveMultiPassValidatorPath(Problem problem, LanguageConfig multiPassConfig) {
+        return Compiler.getMultiPassValidatorDir(problem.getId(), problem.getCaseVersion())
+                + File.separator + multiPassConfig.getExeName();
+    }
+
+    ExecutorService getExecutorService() {
+        return ThreadPoolUtils.getInstance().getThreadPool();
+    }
+
+    private TrackedFutureTask createTrackedTask(JudgeGlobalDTO judgeGlobalDTO, Callable<JSONObject> action) {
+        Runnable releasePin = null;
+        if (judgeGlobalDTO != null
+                && judgeGlobalDTO.getJudgeMode() == Constants.JudgeMode.MULTI_PASS
+                && judgeGlobalDTO.getMultiPassValidatorPath() != null) {
+            Long pid = judgeGlobalDTO.getProblemId();
+            File validatorDir = new File(judgeGlobalDTO.getMultiPassValidatorPath()).getParentFile();
+            if (validatorDir != null) {
+                JudgeStrategy.retainMultiPassValidatorDir(pid, validatorDir);
+                releasePin = () -> JudgeStrategy.releaseMultiPassValidatorDir(pid, validatorDir);
+            }
+        }
+        return new TrackedFutureTask(action, releasePin);
+    }
+
+    private static final class TrackedFutureTask {
+        private static final int STATE_PENDING = 0;
+        private static final int STATE_STARTED = 1;
+        private static final int STATE_CANCELLED = 2;
+
+        final FutureTask<JSONObject> future;
+        private final AtomicInteger state = new AtomicInteger(STATE_PENDING);
+        private final Runnable releasePin;
+
+        TrackedFutureTask(Callable<JSONObject> action, Runnable releasePin) {
+            this.releasePin = releasePin;
+            this.future = new FutureTask<>(() -> {
+                if (!state.compareAndSet(STATE_PENDING, STATE_STARTED)) {
+                    return null;
+                }
+                try {
+                    return action.call();
+                } finally {
+                    if (this.releasePin != null) {
+                        this.releasePin.run();
+                    }
+                }
+            });
+        }
+
+        void cancelAndReleaseIfUnstarted() {
+            future.cancel(false);
+            if (state.compareAndSet(STATE_PENDING, STATE_CANCELLED) && releasePin != null) {
+                releasePin.run();
             }
         }
     }
 
-    private List<JSONObject> SubmitBatchTask2ThreadPool(List<FutureTask<JSONObject>> futureTasks)
+    private JSONObject SubmitTask2ThreadPool(TrackedFutureTask trackedTask)
             throws InterruptedException, ExecutionException {
-        // 提交到线程池进行执行
-        for (FutureTask<JSONObject> futureTask : futureTasks) {
-            ThreadPoolUtils.getInstance().getThreadPool().submit(futureTask);
-        }
-        List<JSONObject> result = new LinkedList<>();
-        while (futureTasks.size() > 0) {
-            Iterator<FutureTask<JSONObject>> iterable = futureTasks.iterator();
-            //遍历一遍
-            while (iterable.hasNext()) {
-                FutureTask<JSONObject> future = iterable.next();
-                if (future.isDone() && !future.isCancelled()) {
+        boolean completed = false;
+        try {
+            // 提交到线程池进行执行
+            getExecutorService().submit(trackedTask.future);
+            while (true) {
+                if (trackedTask.future.isDone() && !trackedTask.future.isCancelled()) {
                     // 获取线程返回结果
-                    JSONObject tmp = future.get();
-                    result.add(tmp);
-                    // 任务完成移除任务
-                    iterable.remove();
+                    JSONObject res = trackedTask.future.get();
+                    completed = true;
+                    return res;
                 } else {
                     Thread.sleep(10); // 避免CPU高速运转，这里休息10毫秒
                 }
             }
+        } finally {
+            if (!completed) {
+                trackedTask.cancelAndReleaseIfUnstarted();
+            }
         }
-        return result;
+    }
+
+    private List<JSONObject> SubmitBatchTask2ThreadPool(List<TrackedFutureTask> trackedTasks)
+            throws InterruptedException, ExecutionException {
+        boolean completed = false;
+        try {
+            // 提交到线程池进行执行
+            for (TrackedFutureTask task : trackedTasks) {
+                getExecutorService().submit(task.future);
+            }
+            List<JSONObject> result = new LinkedList<>();
+            while (trackedTasks.size() > 0) {
+                Iterator<TrackedFutureTask> iterable = trackedTasks.iterator();
+                //遍历一遍
+                while (iterable.hasNext()) {
+                    TrackedFutureTask task = iterable.next();
+                    if (task.future.isDone() && !task.future.isCancelled()) {
+                        // 获取线程返回结果
+                        JSONObject tmp = task.future.get();
+                        result.add(tmp);
+                        // 任务完成移除任务
+                        iterable.remove();
+                    } else {
+                        Thread.sleep(10); // 避免CPU高速运转，这里休息10毫秒
+                    }
+                }
+            }
+            completed = true;
+            return result;
+        } finally {
+            if (!completed) {
+                for (TrackedFutureTask remaining : trackedTasks) {
+                    remaining.cancelAndReleaseIfUnstarted();
+                }
+            }
+        }
     }
 
 }
