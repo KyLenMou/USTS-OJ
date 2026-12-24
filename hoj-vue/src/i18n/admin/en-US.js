@@ -472,5 +472,6 @@ export const m = {
   // components/admin/AddExtraFile.vue
   Delete_Extra_File_Tips: 'Are you sure you want to delete this extra file?',
   File_Name: 'File Name',
-  File_Content: 'File Content'
+  File_Content: 'File Content',
+  Admin_Learning_Guide: 'Learning'
 }

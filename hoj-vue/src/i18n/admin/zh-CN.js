@@ -470,5 +470,6 @@ export const m = {
   // components/admin/AddExtraFile.vue
   Delete_Extra_File_Tips: '你是否确定要删除该额外文件?',
   File_Name: '文件名字',
-  File_Content: '文件内容'
+  File_Content: '文件内容',
+  Admin_Learning_Guide: '学习管理'
 }

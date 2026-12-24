@@ -782,5 +782,7 @@ export const m = {
   Already_Public_Problem:'Already in the public problem bank',
   Applying_for_Publicity:'Applying for publicity',
   Group_Problem_Apply_Public_Tips:'Are you sure you want to apply for this problem to be added to the public bank?',
-  Cancel_Group_Problem_Apply_Public_Tips:'Do you want to cancel the application for this problem to be added to the public bank?'
+  Cancel_Group_Problem_Apply_Public_Tips:'Do you want to cancel the application for this problem to be added to the public bank?',
+  NavBar_Guide: 'Learn',
+  Learning_Guide: 'Learn'
 }

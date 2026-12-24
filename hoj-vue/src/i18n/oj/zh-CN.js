@@ -785,5 +785,7 @@ export const m = {
   Already_Public_Problem:'已在公开题库中',
   Applying_for_Publicity:'申请公开中',
   Group_Problem_Apply_Public_Tips:'您是否确定要申请该题目加入公开题库？',
-  Cancel_Group_Problem_Apply_Public_Tips:'您是否要取消申请该题目加入公开题库？'
+  Cancel_Group_Problem_Apply_Public_Tips:'您是否要取消申请该题目加入公开题库？',
+  NavBar_Guide: '学习',
+  Learning_Guide: '学习'
 }
