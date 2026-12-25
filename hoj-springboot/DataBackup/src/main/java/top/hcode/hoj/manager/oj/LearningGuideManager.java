@@ -27,7 +27,6 @@ import top.hcode.hoj.utils.Constants;
 
 import javax.annotation.Resource;
 import java.util.*;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Component
@@ -37,6 +36,21 @@ public class LearningGuideManager {
     private static final int ONBOARDING_HIDE_AC_THRESHOLD = 10;
     private static final long WEAK_TAG_WINDOW_MS = 30L * 24 * 3600 * 1000;
     private static final int WEAK_TAG_FAIL_THRESHOLD = 2;
+    private static final int MAX_IN_CLAUSE_SIZE = 500;
+
+    private static final List<Integer> NON_ATTEMPT_JUDGE_STATUSES = Arrays.asList(
+            Constants.Judge.STATUS_ACCEPTED.getStatus(),
+            Constants.Judge.STATUS_CANCELLED.getStatus(),
+            Constants.Judge.STATUS_SUBMITTED_FAILED.getStatus(),
+            Constants.Judge.STATUS_NULL.getStatus()
+    );
+
+    private static final List<Integer> FAIL_JUDGE_STATUSES = Arrays.asList(
+            Constants.Judge.STATUS_WRONG_ANSWER.getStatus(),
+            Constants.Judge.STATUS_TIME_LIMIT_EXCEEDED.getStatus(),
+            Constants.Judge.STATUS_MEMORY_LIMIT_EXCEEDED.getStatus(),
+            Constants.Judge.STATUS_RUNTIME_ERROR.getStatus()
+    );
 
     @Resource
     private LearningStageEntityService learningStageEntityService;
@@ -77,18 +91,42 @@ public class LearningGuideManager {
                         .eq("status", true)
                         .orderByAsc("sort_order", "id")
         );
-        List<LearningNode> nodes = learningNodeEntityService.list(
-                new QueryWrapper<LearningNode>()
-                        .eq("status", true)
-                        .orderByAsc("sort_order", "id")
-        );
+        if (stages == null) {
+            stages = Collections.emptyList();
+        }
 
-        Map<Long, List<Problem>> nodeProblemsMap = resolveNodeProblems(nodes);
+        Set<Long> activeStageIds = stages.stream()
+                .map(LearningStage::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        List<LearningNode> nodes = Collections.emptyList();
+        if (!activeStageIds.isEmpty()) {
+            List<LearningNode> queriedNodes = learningNodeEntityService.list(
+                    new QueryWrapper<LearningNode>()
+                            .eq("status", true)
+                            .in("stage_id", activeStageIds)
+                            .orderByAsc("sort_order", "id")
+            );
+            if (!CollectionUtils.isEmpty(queriedNodes)) {
+                nodes = queriedNodes.stream()
+                        .filter(n -> n != null && activeStageIds.contains(n.getStageId()))
+                        .collect(Collectors.toList());
+            }
+        }
+
+        Set<Long> activeNodeIds = nodes.stream()
+                .map(LearningNode::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        ResolvedNodeData resolvedData = resolveNodeProblems(nodes);
+        Map<Long, List<ResolvedProblem>> nodeProblemsMap = resolvedData.nodeProblemsMap;
 
         Set<Long> allNodePids = new LinkedHashSet<>();
-        for (List<Problem> list : nodeProblemsMap.values()) {
-            for (Problem p : list) {
-                allNodePids.add(p.getId());
+        for (List<ResolvedProblem> list : nodeProblemsMap.values()) {
+            for (ResolvedProblem rp : list) {
+                allNodePids.add(rp.problem.getId());
             }
         }
 
@@ -103,11 +141,13 @@ public class LearningGuideManager {
         Set<Long> solvedPids = Collections.emptySet();
         Set<Long> attemptedNodePids = Collections.emptySet();
         Map<Long, Set<Long>> solvedPidsByTag = Collections.emptyMap();
-        Map<Long, Integer> recentFailsByTag = Collections.emptyMap();
+        Map<Long, Map<Long, Integer>> recentFailsByTag = Collections.emptyMap();
 
         if (authenticated) {
             solvedPids = loadSolvedPids(uid);
-            attemptedNodePids = loadAttemptedPids(uid, allNodePids, solvedPids);
+            if (!allNodePids.isEmpty()) {
+                attemptedNodePids = loadAttemptedPids(uid, allNodePids, solvedPids);
+            }
             if (!allConfiguredTagIds.isEmpty()) {
                 solvedPidsByTag = loadSolvedPidsByTag(allConfiguredTagIds, solvedPids);
                 recentFailsByTag = loadRecentFailsByTag(uid, allConfiguredTagIds, solvedPids);
@@ -127,6 +167,7 @@ public class LearningGuideManager {
         boolean anyNodeStarted = false;
         String warmupProblemId = null;
         String warmupProblemTitle = null;
+        Long warmupTrainingId = null;
 
         for (LearningStage stage : stages) {
             List<LearningNode> stageNodes = nodesByStage.getOrDefault(stage.getId(), Collections.emptyList());
@@ -137,16 +178,19 @@ public class LearningGuideManager {
 
             for (LearningNode node : stageNodes) {
                 totalNodeCount++;
-                List<Problem> nodeProblems = nodeProblemsMap.getOrDefault(node.getId(), Collections.emptyList());
+                List<ResolvedProblem> nodeProblems = nodeProblemsMap.getOrDefault(node.getId(), Collections.emptyList());
                 if (warmupProblemId == null && !nodeProblems.isEmpty()) {
-                    warmupProblemId = nodeProblems.get(0).getProblemId();
-                    warmupProblemTitle = nodeProblems.get(0).getTitle();
+                    ResolvedProblem first = nodeProblems.get(0);
+                    warmupProblemId = first.problem.getProblemId();
+                    warmupProblemTitle = first.problem.getTitle();
+                    warmupTrainingId = first.trainingId;
                 }
 
                 List<LearningGuideVO.ProblemItemVO> problemItems = new ArrayList<>();
                 int nodeAc = 0;
                 boolean nodeAttempted = false;
-                for (Problem p : nodeProblems) {
+                for (ResolvedProblem rp : nodeProblems) {
+                    Problem p = rp.problem;
                     uniquePathPids.add(p.getId());
                     String pStatus;
                     if (solvedPids.contains(p.getId())) {
@@ -164,6 +208,7 @@ public class LearningGuideManager {
                             .setProblemId(p.getProblemId())
                             .setTitle(p.getTitle())
                             .setDifficulty(p.getDifficulty())
+                            .setTrainingId(rp.trainingId)
                             .setUserStatus(pStatus));
                 }
 
@@ -171,14 +216,22 @@ public class LearningGuideManager {
                     anyNodeStarted = true;
                 }
 
+                // 按题目 ID 去重统计节点关联标签的已通过题数与近期失败提交次数，避免多标签同题重复累加
                 List<Long> nodeTagIds = nodeTagIdMap.getOrDefault(node.getId(), Collections.emptyList());
                 Set<Long> tagMatchedSolvedPids = new HashSet<>();
-                int recentTagFails = 0;
+                Map<Long, Integer> nodeFailedPidCounts = new HashMap<>();
                 for (Long tid : nodeTagIds) {
                     tagMatchedSolvedPids.addAll(solvedPidsByTag.getOrDefault(tid, Collections.emptySet()));
-                    recentTagFails += recentFailsByTag.getOrDefault(tid, 0);
+                    Map<Long, Integer> pidFails = recentFailsByTag.getOrDefault(tid, Collections.emptyMap());
+                    for (Map.Entry<Long, Integer> entry : pidFails.entrySet()) {
+                        nodeFailedPidCounts.putIfAbsent(entry.getKey(), entry.getValue());
+                    }
                 }
                 int tagAcCount = tagMatchedSolvedPids.size();
+                int recentTagFails = 0;
+                for (int cnt : nodeFailedPidCounts.values()) {
+                    recentTagFails += cnt;
+                }
 
                 int passThreshold = (node.getPassThreshold() != null && node.getPassThreshold() >= 1 && node.getPassThreshold() <= 100)
                         ? node.getPassThreshold() : DEFAULT_PASS_THRESHOLD;
@@ -216,6 +269,12 @@ public class LearningGuideManager {
                 stageAc += nodeAc;
                 stageTotal += nodeTotal;
 
+                Long validNodeTrainingId = (node.getTrainingId() != null && resolvedData.validTrainingIds.contains(node.getTrainingId()))
+                        ? node.getTrainingId() : null;
+                List<Long> visiblePrereqIds = parseLongIds(node.getPrerequisiteIds()).stream()
+                        .filter(activeNodeIds::contains)
+                        .collect(Collectors.toList());
+
                 nodeVOs.add(new LearningGuideVO.NodeVO()
                         .setId(node.getId())
                         .setStageId(node.getStageId())
@@ -223,10 +282,10 @@ public class LearningGuideManager {
                         .setBrief(node.getBrief())
                         .setDifficulty(node.getDifficulty())
                         .setEstHours(node.getEstHours())
-                        .setTrainingId(node.getTrainingId())
+                        .setTrainingId(validNodeTrainingId)
                         .setProblemIds(node.getProblemIds())
                         .setTagIds(node.getTagIds())
-                        .setPrerequisiteIds(parseLongIds(node.getPrerequisiteIds()))
+                        .setPrerequisiteIds(visiblePrereqIds)
                         .setObjectives(splitLines(node.getObjectives()))
                         .setTemplateCpp(node.getTemplateCpp())
                         .setTemplatePython(node.getTemplatePython())
@@ -260,28 +319,40 @@ public class LearningGuideManager {
                     .setNodes(nodeVOs));
         }
 
-        // 计算推荐当前阶段与下一步行动
+        // 计算推荐当前阶段与下一步行动（跳过暂无启用节点的空阶段，防止推荐进度死锁）
         Long recommendedStageId = null;
         LearningGuideVO.NextActionVO nextAction = null;
+        LearningGuideVO.StageVO firstNonEmptyStage = null;
+        LearningGuideVO.StageVO lastNonEmptyStage = null;
 
         for (LearningGuideVO.StageVO stageVO : stageVOs) {
-            if (!Boolean.TRUE.equals(stageVO.getAllDone())) {
-                recommendedStageId = stageVO.getId();
-                nextAction = pickNextAction(stageVO);
-                break;
+            if (!stageVO.getNodes().isEmpty()) {
+                if (firstNonEmptyStage == null) {
+                    firstNonEmptyStage = stageVO;
+                }
+                lastNonEmptyStage = stageVO;
+                if (recommendedStageId == null && !Boolean.TRUE.equals(stageVO.getAllDone())) {
+                    recommendedStageId = stageVO.getId();
+                    nextAction = pickNextAction(stageVO);
+                }
             }
         }
-        if (recommendedStageId == null && !stageVOs.isEmpty()) {
-            LearningGuideVO.StageVO lastStage = stageVOs.get(stageVOs.size() - 1);
-            recommendedStageId = lastStage.getId();
-            nextAction = new LearningGuideVO.NextActionVO()
-                    .setStageId(lastStage.getId())
-                    .setStageCode(lastStage.getCode())
-                    .setStageTitle(lastStage.getTitle())
-                    .setReason("all_done");
+        if (recommendedStageId == null) {
+            if (lastNonEmptyStage != null) {
+                recommendedStageId = lastNonEmptyStage.getId();
+                nextAction = new LearningGuideVO.NextActionVO()
+                        .setStageId(lastNonEmptyStage.getId())
+                        .setStageCode(lastNonEmptyStage.getCode())
+                        .setStageTitle(lastNonEmptyStage.getTitle())
+                        .setReason("all_done");
+            } else if (!stageVOs.isEmpty()) {
+                LearningGuideVO.StageVO fallbackStage = stageVOs.get(0);
+                recommendedStageId = fallbackStage.getId();
+                nextAction = pickNextAction(fallbackStage);
+            }
         }
 
-        boolean firstStageDone = !stageVOs.isEmpty() && Boolean.TRUE.equals(stageVOs.get(0).getAllDone());
+        boolean firstStageDone = firstNonEmptyStage != null && Boolean.TRUE.equals(firstNonEmptyStage.getAllDone());
         int totalAcCount = solvedPids.size();
         boolean showOnboarding = !authenticated || (totalAcCount < ONBOARDING_HIDE_AC_THRESHOLD && !firstStageDone);
 
@@ -291,7 +362,8 @@ public class LearningGuideManager {
                 .setFirstAcDone(totalAcCount >= 1)
                 .setStartedNodeDone(anyNodeStarted)
                 .setWarmupProblemId(warmupProblemId)
-                .setWarmupProblemTitle(warmupProblemTitle);
+                .setWarmupProblemTitle(warmupProblemTitle)
+                .setWarmupTrainingId(warmupTrainingId);
 
         return new LearningGuideVO()
                 .setAuthenticated(authenticated)
@@ -338,6 +410,7 @@ public class LearningGuideManager {
         }
         LearningGuideVO.ProblemItemVO picked = attempted != null ? attempted : firstTodo;
         String reason = attempted != null ? "continue_attempted" : (firstTodo != null ? "next_problem" : "open_node");
+        Long actionTrainingId = picked != null ? picked.getTrainingId() : targetNode.getTrainingId();
 
         return new LearningGuideVO.NextActionVO()
                 .setStageId(stageVO.getId())
@@ -347,12 +420,13 @@ public class LearningGuideManager {
                 .setNodeTitle(targetNode.getTitle())
                 .setProblemId(picked != null ? picked.getProblemId() : null)
                 .setProblemTitle(picked != null ? picked.getTitle() : null)
+                .setTrainingId(actionTrainingId)
                 .setReason(reason);
     }
 
-    private Map<Long, List<Problem>> resolveNodeProblems(List<LearningNode> nodes) {
+    private ResolvedNodeData resolveNodeProblems(List<LearningNode> nodes) {
         if (CollectionUtils.isEmpty(nodes)) {
-            return Collections.emptyMap();
+            return new ResolvedNodeData(Collections.emptySet(), Collections.emptyMap());
         }
 
         Set<Long> trainingIds = nodes.stream()
@@ -360,6 +434,7 @@ public class LearningGuideManager {
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
 
+        Set<Long> validTrainingIds = new HashSet<>();
         Map<Long, List<TrainingProblem>> trainingProblemsByTid = new HashMap<>();
         Set<Long> trainingPids = new LinkedHashSet<>();
 
@@ -371,9 +446,16 @@ public class LearningGuideManager {
                             .eq("auth", Constants.Training.AUTH_PUBLIC.getValue())
                             .and(w -> w.eq("is_group", false).or().isNull("is_group"))
             );
-            Set<Long> validTrainingIds = publicTrainings.stream()
-                    .map(Training::getId)
-                    .collect(Collectors.toSet());
+            if (!CollectionUtils.isEmpty(publicTrainings)) {
+                for (Training tr : publicTrainings) {
+                    if (tr != null
+                            && Boolean.TRUE.equals(tr.getStatus())
+                            && Constants.Training.AUTH_PUBLIC.getValue().equals(tr.getAuth())
+                            && !Boolean.TRUE.equals(tr.getIsGroup())) {
+                        validTrainingIds.add(tr.getId());
+                    }
+                }
+            }
 
             if (!validTrainingIds.isEmpty()) {
                 List<TrainingProblem> tps = trainingProblemEntityService.list(
@@ -381,9 +463,13 @@ public class LearningGuideManager {
                                 .in("tid", validTrainingIds)
                                 .orderByAsc("`rank`", "id")
                 );
-                for (TrainingProblem tp : tps) {
-                    trainingProblemsByTid.computeIfAbsent(tp.getTid(), k -> new ArrayList<>()).add(tp);
-                    trainingPids.add(tp.getPid());
+                if (!CollectionUtils.isEmpty(tps)) {
+                    for (TrainingProblem tp : tps) {
+                        if (tp != null && validTrainingIds.contains(tp.getTid())) {
+                            trainingProblemsByTid.computeIfAbsent(tp.getTid(), k -> new ArrayList<>()).add(tp);
+                            trainingPids.add(tp.getPid());
+                        }
+                    }
                 }
             }
         }
@@ -405,8 +491,12 @@ public class LearningGuideManager {
                             .eq("auth", 1)
                             .and(w -> w.eq("is_group", false).or().isNull("is_group"))
             );
-            for (Problem p : list) {
-                problemById.put(p.getId(), p);
+            if (!CollectionUtils.isEmpty(list)) {
+                for (Problem p : list) {
+                    if (p != null && Objects.equals(p.getAuth(), 1) && !Boolean.TRUE.equals(p.getIsGroup())) {
+                        problemById.put(p.getId(), p);
+                    }
+                }
             }
         }
 
@@ -419,31 +509,37 @@ public class LearningGuideManager {
                             .eq("auth", 1)
                             .and(w -> w.eq("is_group", false).or().isNull("is_group"))
             );
-            for (Problem p : list) {
-                problemByDisplayId.put(p.getProblemId(), p);
+            if (!CollectionUtils.isEmpty(list)) {
+                for (Problem p : list) {
+                    if (p != null && Objects.equals(p.getAuth(), 1) && !Boolean.TRUE.equals(p.getIsGroup())) {
+                        problemByDisplayId.put(p.getProblemId(), p);
+                    }
+                }
             }
         }
 
-        Map<Long, List<Problem>> result = new HashMap<>();
+        Map<Long, List<ResolvedProblem>> result = new HashMap<>();
         for (LearningNode node : nodes) {
-            Map<Long, Problem> dedup = new LinkedHashMap<>();
-            if (node.getTrainingId() != null) {
-                for (TrainingProblem tp : trainingProblemsByTid.getOrDefault(node.getTrainingId(), Collections.emptyList())) {
+            Map<Long, ResolvedProblem> dedup = new LinkedHashMap<>();
+            Long tid = node.getTrainingId();
+            if (tid != null && validTrainingIds.contains(tid)) {
+                for (TrainingProblem tp : trainingProblemsByTid.getOrDefault(tid, Collections.emptyList())) {
                     Problem p = problemById.get(tp.getPid());
                     if (p != null) {
-                        dedup.putIfAbsent(p.getId(), p);
+                        dedup.putIfAbsent(p.getId(), new ResolvedProblem(p, tid));
                     }
                 }
             }
             for (String displayId : nodeManualIds.getOrDefault(node.getId(), Collections.emptyList())) {
                 Problem p = problemByDisplayId.get(displayId);
                 if (p != null) {
-                    dedup.putIfAbsent(p.getId(), p);
+                    // 手工补充题若不属于该题单，则 trainingId 置空，避免跳入题单提交时报空指针
+                    dedup.putIfAbsent(p.getId(), new ResolvedProblem(p, null));
                 }
             }
             result.put(node.getId(), new ArrayList<>(dedup.values()));
         }
-        return result;
+        return new ResolvedNodeData(validTrainingIds, result);
     }
 
     private Set<Long> loadSolvedPids(String uid) {
@@ -471,19 +567,26 @@ public class LearningGuideManager {
         if (unsolvedCandidates.isEmpty()) {
             return Collections.emptySet();
         }
+        // 严格限定非比赛 (cid = 0) 且非团队 (gid IS NULL) 的公开题库提交，防止封榜 OI 比赛判题结果侧信道泄露
         List<Judge> judges = judgeEntityService.list(
                 new QueryWrapper<Judge>()
                         .select("DISTINCT pid")
                         .eq("uid", uid)
+                        .eq("cid", 0)
+                        .isNull("gid")
                         .in("pid", unsolvedCandidates)
-                        .ne("status", Constants.Judge.STATUS_ACCEPTED.getStatus())
+                        .notIn("status", NON_ATTEMPT_JUDGE_STATUSES)
         );
         if (CollectionUtils.isEmpty(judges)) {
             return Collections.emptySet();
         }
         return judges.stream()
+                .filter(j -> j != null
+                        && j.getPid() != null
+                        && (j.getCid() == null || j.getCid() == 0L)
+                        && j.getGid() == null
+                        && (j.getStatus() == null || !NON_ATTEMPT_JUDGE_STATUSES.contains(j.getStatus())))
                 .map(Judge::getPid)
-                .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
     }
 
@@ -491,32 +594,35 @@ public class LearningGuideManager {
         if (CollectionUtils.isEmpty(tagIds) || CollectionUtils.isEmpty(solvedPids)) {
             return Collections.emptyMap();
         }
-        List<ProblemTag> rows = problemTagEntityService.list(
-                new QueryWrapper<ProblemTag>()
-                        .select("pid", "tid")
-                        .in("tid", tagIds)
-                        .in("pid", solvedPids)
-        );
+        QueryWrapper<ProblemTag> wrapper = new QueryWrapper<ProblemTag>()
+                .select("pid", "tid")
+                .in("tid", tagIds);
+        if (solvedPids.size() <= MAX_IN_CLAUSE_SIZE) {
+            wrapper.in("pid", solvedPids);
+        }
+        List<ProblemTag> rows = problemTagEntityService.list(wrapper);
+        if (CollectionUtils.isEmpty(rows)) {
+            return Collections.emptyMap();
+        }
         Map<Long, Set<Long>> map = new HashMap<>();
         for (ProblemTag pt : rows) {
-            map.computeIfAbsent(pt.getTid(), k -> new HashSet<>()).add(pt.getPid());
+            if (pt != null && pt.getPid() != null && pt.getTid() != null && solvedPids.contains(pt.getPid())) {
+                map.computeIfAbsent(pt.getTid(), k -> new HashSet<>()).add(pt.getPid());
+            }
         }
         return map;
     }
 
-    private Map<Long, Integer> loadRecentFailsByTag(String uid, Set<Long> tagIds, Set<Long> solvedPids) {
+    private Map<Long, Map<Long, Integer>> loadRecentFailsByTag(String uid, Set<Long> tagIds, Set<Long> solvedPids) {
         Date since = new Date(System.currentTimeMillis() - WEAK_TAG_WINDOW_MS);
-        List<Integer> failStatuses = Arrays.asList(
-                Constants.Judge.STATUS_WRONG_ANSWER.getStatus(),
-                Constants.Judge.STATUS_TIME_LIMIT_EXCEEDED.getStatus(),
-                Constants.Judge.STATUS_MEMORY_LIMIT_EXCEEDED.getStatus(),
-                Constants.Judge.STATUS_RUNTIME_ERROR.getStatus()
-        );
+        // 严格限定非比赛 (cid = 0) 且非团队 (gid IS NULL) 的公开提交，防止比赛期间判题结果泄露
         List<Judge> failedJudges = judgeEntityService.list(
                 new QueryWrapper<Judge>()
                         .select("pid")
                         .eq("uid", uid)
-                        .in("status", failStatuses)
+                        .eq("cid", 0)
+                        .isNull("gid")
+                        .in("status", FAIL_JUDGE_STATUSES)
                         .ge("submit_time", since)
         );
         if (CollectionUtils.isEmpty(failedJudges)) {
@@ -524,22 +630,36 @@ public class LearningGuideManager {
         }
         Map<Long, Integer> failCountByPid = new HashMap<>();
         for (Judge j : failedJudges) {
-            if (j.getPid() != null && !solvedPids.contains(j.getPid())) {
+            if (j != null
+                    && j.getPid() != null
+                    && (j.getCid() == null || j.getCid() == 0L)
+                    && j.getGid() == null
+                    && (j.getStatus() == null || FAIL_JUDGE_STATUSES.contains(j.getStatus()))
+                    && !solvedPids.contains(j.getPid())) {
                 failCountByPid.merge(j.getPid(), 1, Integer::sum);
             }
         }
         if (failCountByPid.isEmpty()) {
             return Collections.emptyMap();
         }
-        List<ProblemTag> pts = problemTagEntityService.list(
-                new QueryWrapper<ProblemTag>()
-                        .select("pid", "tid")
-                        .in("tid", tagIds)
-                        .in("pid", failCountByPid.keySet())
-        );
-        Map<Long, Integer> failsByTag = new HashMap<>();
+        QueryWrapper<ProblemTag> ptWrapper = new QueryWrapper<ProblemTag>()
+                .select("pid", "tid")
+                .in("tid", tagIds);
+        if (failCountByPid.size() <= MAX_IN_CLAUSE_SIZE) {
+            ptWrapper.in("pid", failCountByPid.keySet());
+        }
+        List<ProblemTag> pts = problemTagEntityService.list(ptWrapper);
+        if (CollectionUtils.isEmpty(pts)) {
+            return Collections.emptyMap();
+        }
+        Map<Long, Map<Long, Integer>> failsByTag = new HashMap<>();
         for (ProblemTag pt : pts) {
-            failsByTag.merge(pt.getTid(), failCountByPid.getOrDefault(pt.getPid(), 0), Integer::sum);
+            if (pt != null && pt.getPid() != null && pt.getTid() != null) {
+                Integer count = failCountByPid.get(pt.getPid());
+                if (count != null && count > 0) {
+                    failsByTag.computeIfAbsent(pt.getTid(), k -> new HashMap<>()).put(pt.getPid(), count);
+                }
+            }
         }
         return failsByTag;
     }
@@ -548,31 +668,34 @@ public class LearningGuideManager {
         if (StringUtils.isEmpty(csv)) {
             return Collections.emptyList();
         }
-        List<Long> res = new ArrayList<>();
+        Set<Long> dedup = new LinkedHashSet<>();
         for (String part : csv.split("[,，\\s]+")) {
             String trimmed = part.trim();
             if (!trimmed.isEmpty()) {
                 try {
-                    res.add(Long.parseLong(trimmed));
+                    long val = Long.parseLong(trimmed);
+                    if (val > 0) {
+                        dedup.add(val);
+                    }
                 } catch (NumberFormatException ignored) {
                 }
             }
         }
-        return res;
+        return new ArrayList<>(dedup);
     }
 
     public static List<String> parseStringIds(String csv) {
         if (StringUtils.isEmpty(csv)) {
             return Collections.emptyList();
         }
-        List<String> res = new ArrayList<>();
+        Set<String> dedup = new LinkedHashSet<>();
         for (String part : csv.split("[,，\\s]+")) {
             String trimmed = part.trim();
             if (!trimmed.isEmpty()) {
-                res.add(trimmed);
+                dedup.add(trimmed);
             }
         }
-        return res;
+        return new ArrayList<>(dedup);
     }
 
     private static List<String> splitLines(String text) {
@@ -587,5 +710,25 @@ public class LearningGuideManager {
             }
         }
         return res;
+    }
+
+    private static class ResolvedProblem {
+        private final Problem problem;
+        private final Long trainingId;
+
+        private ResolvedProblem(Problem problem, Long trainingId) {
+            this.problem = problem;
+            this.trainingId = trainingId;
+        }
+    }
+
+    private static class ResolvedNodeData {
+        private final Set<Long> validTrainingIds;
+        private final Map<Long, List<ResolvedProblem>> nodeProblemsMap;
+
+        private ResolvedNodeData(Set<Long> validTrainingIds, Map<Long, List<ResolvedProblem>> nodeProblemsMap) {
+            this.validTrainingIds = validTrainingIds;
+            this.nodeProblemsMap = nodeProblemsMap;
+        }
     }
 }

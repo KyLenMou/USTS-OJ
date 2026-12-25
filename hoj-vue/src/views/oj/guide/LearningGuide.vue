@@ -5,9 +5,11 @@
       <div class="hero-layout">
         <div class="hero-main">
           <div class="hero-meta">
-            <el-tag size="mini" effect="light">{{ websiteConfig.shortName || 'OJ' }} 学习</el-tag>
+            <el-tag size="mini" effect="light">
+              {{ websiteConfig.shortName || 'OJ' }} {{ $t('m.Guide_Tag_Suffix') }}
+            </el-tag>
             <span v-if="guide.authenticated" class="muted-text">
-              累计 AC {{ guide.totalAcCount }} 题
+              {{ $t('m.Guide_Total_AC', { count: guide.totalAcCount }) }}
             </span>
           </div>
           <h1 class="hero-heading">{{ heroTitle }}</h1>
@@ -22,10 +24,22 @@
             </div>
             <span class="muted-text nowrap">
               <template v-if="guide.pathTotalCount > 0">
-                路线完成 {{ guide.pathSolvedCount }}/{{ guide.pathTotalCount }} 题 ({{ overallPct }}%)
+                {{
+                  $t('m.Guide_Path_Problem_Progress', {
+                    solved: guide.pathSolvedCount,
+                    total: guide.pathTotalCount,
+                    pct: overallPct,
+                  })
+                }}
               </template>
               <template v-else>
-                已通关 {{ guide.doneNodeCount }}/{{ guide.totalNodeCount }} 个节点 ({{ overallPct }}%)
+                {{
+                  $t('m.Guide_Path_Node_Progress', {
+                    done: guide.doneNodeCount,
+                    total: guide.totalNodeCount,
+                    pct: overallPct,
+                  })
+                }}
               </template>
             </span>
           </div>
@@ -36,22 +50,22 @@
             <el-select
               v-model="selectedGoal"
               size="mini"
-              style="width: 136px"
+              style="width: 142px"
               @change="handleGoalChange"
             >
-              <el-option label="目标：零基础入门" value="starter"></el-option>
-              <el-option label="目标：课程算法基础" value="algo"></el-option>
-              <el-option label="目标：竞赛进阶冲刺" value="contest"></el-option>
+              <el-option :label="$t('m.Guide_Goal_Starter')" value="starter"></el-option>
+              <el-option :label="$t('m.Guide_Goal_Algo')" value="algo"></el-option>
+              <el-option :label="$t('m.Guide_Goal_Contest')" value="contest"></el-option>
             </el-select>
             <el-select
               v-model="selectedLang"
               size="mini"
-              style="width: 108px"
+              style="width: 112px"
               @change="handleLangChange"
             >
-              <el-option label="语言：C++" value="cpp"></el-option>
-              <el-option label="语言：Python" value="python"></el-option>
-              <el-option label="语言：Java" value="java"></el-option>
+              <el-option :label="$t('m.Guide_Lang_Cpp')" value="cpp"></el-option>
+              <el-option :label="$t('m.Guide_Lang_Python')" value="python"></el-option>
+              <el-option :label="$t('m.Guide_Lang_Java')" value="java"></el-option>
             </el-select>
           </div>
 
@@ -67,7 +81,7 @@
             class="hero-locate-link"
             @click="locateNode(guide.nextAction.nodeId)"
           >
-            在下方路线图定位该节点
+            {{ $t('m.Guide_Locate_Node') }}
           </a>
         </div>
       </div>
@@ -97,7 +111,9 @@
 
       <div class="onboard-focus-bar" v-if="currentOnboardingStep">
         <div class="onboard-focus-text">
-          <el-tag size="mini" style="margin-right: 8px">第 {{ currentOnboardingIdx + 1 }} 步</el-tag>
+          <el-tag size="mini" style="margin-right: 8px">
+            {{ $t('m.Guide_Step_Badge', { step: currentOnboardingIdx + 1 }) }}
+          </el-tag>
           <span>{{ currentOnboardingStep.tip }}</span>
         </div>
         <el-button
@@ -115,11 +131,11 @@
       <div class="section-header">
         <h2 class="section-title">
           <span class="accent-bar"></span>
-          学习路线图
+          {{ $t('m.Guide_Roadmap_Title') }}
         </h2>
         <div class="section-header-right">
           <span class="muted-text">
-            已通关 {{ guide.doneNodeCount }}/{{ guide.totalNodeCount }} 个节点 · 点击卡片查看题目与模板
+            {{ $t('m.Guide_Roadmap_Summary', { done: guide.doneNodeCount, total: guide.totalNodeCount }) }}
           </span>
           <el-button
             v-if="guide.stages.length > 1"
@@ -127,13 +143,13 @@
             size="mini"
             @click="showAllStages = !showAllStages"
           >
-            {{ showAllStages ? '收起为单阶段视图' : '查看全部阶段' }}
+            {{ showAllStages ? $t('m.Guide_View_Single_Stage') : $t('m.Guide_View_All_Stages') }}
           </el-button>
         </div>
       </div>
 
       <div v-if="guide.stages.length === 0" class="empty-wrap">
-        <el-empty description="暂未配置学习路线，管理员可在后台「训练管理 → 学习管理」中添加阶段与节点"></el-empty>
+        <el-empty :description="$t('m.Guide_Empty_Roadmap')"></el-empty>
       </div>
 
       <template v-else>
@@ -153,7 +169,7 @@
             <div class="stage-tab-top">
               <span>{{ stage.code }}</span>
               <span :style="{ color: stage.allDone ? '#19be6b' : '#909399' }">
-                {{ stage.allDone ? '✓ 已通关' : formatStageProgress(stage) }}
+                {{ stage.allDone ? $t('m.Guide_Stage_Cleared') : formatStageProgress(stage) }}
               </span>
             </div>
             <div class="stage-tab-name">{{ stage.title }}</div>
@@ -175,7 +191,7 @@
             </div>
 
             <div v-if="!stage.nodes || stage.nodes.length === 0" class="muted-text" style="padding: 8px 0">
-              该阶段暂未添加知识节点
+              {{ $t('m.Guide_Empty_Stage_Nodes') }}
             </div>
 
             <div v-else class="nodes-grid">
@@ -197,7 +213,7 @@
                         type="warning"
                         effect="light"
                       >
-                        建议巩固
+                        {{ $t('m.Guide_Badge_Weak') }}
                       </el-tag>
                       <el-tag
                         v-if="node.masteredByTags"
@@ -205,7 +221,7 @@
                         type="success"
                         effect="plain"
                       >
-                        标签已掌握
+                        {{ $t('m.Guide_Badge_Tag_Mastered') }}
                       </el-tag>
                       <el-tag
                         size="mini"
@@ -216,7 +232,7 @@
                       </el-tag>
                     </div>
                   </div>
-                  <p class="clean-node-brief">{{ node.brief || '点击查看学习要点、模板与推荐题目' }}</p>
+                  <p class="clean-node-brief">{{ node.brief || $t('m.Guide_Node_Default_Brief') }}</p>
                 </div>
 
                 <div class="node-progress-row">
@@ -229,13 +245,13 @@
                   </div>
                   <span class="node-count-text">
                     <template v-if="node.totalCount > 0">
-                      {{ node.acCount }}/{{ node.totalCount }} 题
+                      {{ $t('m.Guide_Node_Problem_Count', { ac: node.acCount, total: node.totalCount }) }}
                     </template>
                     <template v-else-if="node.tagMasteryTarget > 0">
-                      标签 {{ node.tagAcCount }}/{{ node.tagMasteryTarget }}
+                      {{ $t('m.Guide_Node_Tag_Count', { ac: node.tagAcCount, target: node.tagMasteryTarget }) }}
                     </template>
                     <template v-else>
-                      待绑定题目
+                      {{ $t('m.Guide_Node_Unbound') }}
                     </template>
                   </span>
                 </div>
@@ -251,9 +267,9 @@
       <div class="section-header">
         <h2 class="section-title">
           <span class="accent-bar"></span>
-          常用帮助与速查
+          {{ $t('m.Guide_Toolbox_Title') }}
         </h2>
-        <span class="muted-text">点击下方卡片按需展开</span>
+        <span class="muted-text">{{ $t('m.Guide_Toolbox_Hint') }}</span>
       </div>
       <div class="card-pad">
         <div class="tool-tiles">
@@ -290,9 +306,11 @@
               <span class="el-tag el-tag--small" :class="activeJudgeInfo.cls">
                 {{ activeJudgeInfo.code }} · {{ activeJudgeInfo.name }}
               </span>
-              <strong>{{ activeJudgeInfo.meaning }}</strong>
+              <strong>{{ isEnglish ? activeJudgeInfo.meaningEn : activeJudgeInfo.meaning }}</strong>
             </div>
-            <div class="judge-detail-tip">排查建议：{{ activeJudgeInfo.tip }}</div>
+            <div class="judge-detail-tip">
+              {{ $t('m.Guide_Judge_Tip_Prefix') }}{{ isEnglish ? activeJudgeInfo.tipEn : activeJudgeInfo.tip }}
+            </div>
           </div>
         </div>
 
@@ -307,11 +325,11 @@
                 :type="selectedIoScenario === key ? 'primary' : ''"
                 @click="selectedIoScenario = key"
               >
-                {{ item.label }}
+                {{ $t(item.labelKey) }}
               </el-button>
             </div>
             <el-button size="mini" icon="el-icon-document-copy" @click="copyText(currentIoCode)">
-              复制 {{ langDisplayName }} 模板
+              {{ $t('m.Guide_Copy_Lang_Template', { lang: langDisplayName }) }}
             </el-button>
           </div>
           <pre class="code-box"><code>{{ currentIoCode }}</code></pre>
@@ -320,34 +338,30 @@
         <!-- 展开区：ACM 与 OI 赛制 -->
         <div v-else-if="openToolKey === 'rules'" class="tool-panel rules-grid">
           <div class="rule-card rule-acm">
-            <div class="rule-title">ACM 赛制（校赛 / ICPC / CCPC）</div>
-            <p class="rule-body">
-              全部测试点通过才计 AC；按通过题数降序、罚时升序排名（非 CE 错误提交在 AC 后追加 20 分钟罚时）；赛末最后 1 小时通常会封榜。
-            </p>
+            <div class="rule-title">{{ $t('m.Guide_Rule_Acm_Title') }}</div>
+            <p class="rule-body">{{ $t('m.Guide_Rule_Acm_Body') }}</p>
           </div>
           <div class="rule-card rule-oi">
-            <div class="rule-title">OI 赛制（课程测验 / 蓝桥 / CSP）</div>
-            <p class="rule-body">
-              按测试点计部分分；开启「最高成绩最早达成时间」后，同分按各题首次达成最高分时间的最大值升序排名，重复提交同分不延后时间。
-            </p>
+            <div class="rule-title">{{ $t('m.Guide_Rule_Oi_Title') }}</div>
+            <p class="rule-body">{{ $t('m.Guide_Rule_Oi_Body') }}</p>
           </div>
         </div>
       </div>
     </el-card>
 
-    <!-- 5. 精简双栏延伸区（近期比赛 + 讨论区精选，无团队模块） -->
-    <div class="two-col">
+    <!-- 5. 精简延伸区（近期赛事 + 联动开关的讨论区精选） -->
+    <div class="two-col" :class="{ 'is-single': !showPublicDiscussion }">
       <el-card class="guide-card" shadow="never" :body-style="{ padding: 0 }">
         <div class="section-header">
           <h2 class="section-title">
             <span class="accent-bar"></span>
-            近期赛事
+            {{ $t('m.Guide_Recent_Contests') }}
           </h2>
-          <a class="more-link" @click="$router.push('/contest')">全部比赛 →</a>
+          <a class="more-link" @click="$router.push('/contest')">{{ $t('m.Guide_All_Contests') }}</a>
         </div>
         <div class="list-pad">
           <div v-if="recentContests.length === 0" class="muted-text" style="padding: 12px 0">
-            近期暂无开放中的比赛
+            {{ $t('m.Guide_No_Recent_Contests') }}
           </div>
           <div
             v-for="contest in recentContests"
@@ -359,7 +373,9 @@
               <div class="clean-row-title">{{ contest.title }}</div>
               <div class="clean-row-meta">
                 {{ contest.startTime | localtime('MM-DD HH:mm') }}
-                <span v-if="contest.count != null"> · {{ contest.count }} 人参与</span>
+                <span v-if="contest.count != null">
+                  {{ $t('m.Guide_Contest_Participants', { count: contest.count }) }}
+                </span>
               </div>
             </div>
             <div class="row-tags">
@@ -367,24 +383,29 @@
                 {{ contest.type === 0 ? 'ACM' : 'OI' }}
               </el-tag>
               <el-tag size="mini" :type="contest.status === 0 ? 'success' : 'info'" effect="light">
-                {{ contest.status === 0 ? '进行中' : '未开始' }}
+                {{ contest.status === 0 ? $t('m.Guide_Contest_Running') : $t('m.Guide_Contest_Scheduled') }}
               </el-tag>
             </div>
           </div>
         </div>
       </el-card>
 
-      <el-card class="guide-card" shadow="never" :body-style="{ padding: 0 }">
+      <el-card
+        v-if="showPublicDiscussion"
+        class="guide-card"
+        shadow="never"
+        :body-style="{ padding: 0 }"
+      >
         <div class="section-header">
           <h2 class="section-title">
             <span class="accent-bar"></span>
-            讨论区精选
+            {{ $t('m.Guide_Featured_Discussions') }}
           </h2>
-          <a class="more-link" @click="$router.push('/discussion')">进入讨论区 →</a>
+          <a class="more-link" @click="$router.push('/discussion')">{{ $t('m.Guide_Enter_Discussions') }}</a>
         </div>
         <div class="list-pad">
           <div v-if="recentDiscussions.length === 0" class="muted-text" style="padding: 12px 0">
-            暂无讨论帖
+            {{ $t('m.Guide_No_Discussions') }}
           </div>
           <div
             v-for="item in recentDiscussions"
@@ -393,10 +414,14 @@
             @click="goDiscussion(item.id)"
           >
             <div class="discussion-title-wrap">
-              <el-tag v-if="item.topPriority" size="mini" type="danger" effect="light">置顶</el-tag>
+              <el-tag v-if="item.topPriority" size="mini" type="danger" effect="light">
+                {{ $t('m.Guide_Top_Tag') }}
+              </el-tag>
               <span class="clean-row-title ellipsis">{{ item.title }}</span>
             </div>
-            <span class="muted-text nowrap">{{ item.commentNum || 0 }} 回复</span>
+            <span class="muted-text nowrap">
+              {{ $t('m.Guide_Reply_Count', { count: item.commentNum || 0 }) }}
+            </span>
           </div>
         </div>
       </el-card>
@@ -413,8 +438,16 @@
         <div class="drawer-header">
           <div>
             <div class="drawer-meta">
-              <el-tag v-if="activeNode.trainingId" size="mini">题单 #{{ activeNode.trainingId }}</el-tag>
-              <el-tag size="mini" type="info">{{ activeNode.difficulty || '入门' }}</el-tag>
+              <el-tag v-if="activeNode.trainingId" size="mini">
+                {{ $t('m.Guide_Training_Tag', { id: activeNode.trainingId }) }}
+              </el-tag>
+              <el-tag
+                size="mini"
+                effect="dark"
+                :style="nodeDifficultyTagStyle(activeNode.difficulty)"
+              >
+                {{ formatNodeDifficulty(activeNode.difficulty) }}
+              </el-tag>
               <span v-if="activeNode.estHours" class="muted-text">{{ activeNode.estHours }}</span>
             </div>
             <h3 class="drawer-title">{{ activeNode.title }}</h3>
@@ -426,7 +459,7 @@
           <!-- 进度概览 -->
           <div class="drawer-progress-box">
             <div class="drawer-progress-top">
-              <span>当前节点掌握进度</span>
+              <span>{{ $t('m.Guide_Drawer_Progress_Label') }}</span>
               <strong :style="{ color: activeNode.userStatus === 'done' ? '#19be6b' : '#409eff' }">
                 <template v-if="activeNode.totalCount > 0">
                   {{ activeNode.acCount }} / {{ activeNode.totalCount }} AC ({{ activeNode.progress }}%)
@@ -444,10 +477,15 @@
               ></div>
             </div>
             <div v-if="activeNode.tagMasteryTarget > 0" class="muted-text" style="margin-top: 8px">
-              全站关联标签已 AC {{ activeNode.tagAcCount || 0 }} 题（达 {{ activeNode.tagMasteryTarget }} 题自动计为掌握）
+              {{
+                $t('m.Guide_Drawer_Tag_Mastery', {
+                  ac: activeNode.tagAcCount || 0,
+                  target: activeNode.tagMasteryTarget,
+                })
+              }}
             </div>
             <div v-if="activeNodePrerequisites.length > 0" class="prereq-row">
-              <span class="muted-text">前置建议：</span>
+              <span class="muted-text">{{ $t('m.Guide_Drawer_Prereq') }}</span>
               <a
                 v-for="pre in activeNodePrerequisites"
                 :key="pre.id"
@@ -461,7 +499,7 @@
 
           <!-- 学习要点 -->
           <div v-if="activeNode.objectives && activeNode.objectives.length > 0">
-            <div class="drawer-block-title">学习要点</div>
+            <div class="drawer-block-title">{{ $t('m.Guide_Drawer_Objectives') }}</div>
             <ul class="objectives-list">
               <li v-for="(obj, i) in activeNode.objectives" :key="i">{{ obj }}</li>
             </ul>
@@ -470,8 +508,8 @@
           <!-- 必做题目列表 -->
           <div>
             <div class="drawer-block-head">
-              <span class="drawer-block-title" style="margin-bottom: 0">推荐练习题</span>
-              <span class="muted-text">根据真实提交记录同步状态</span>
+              <span class="drawer-block-title" style="margin-bottom: 0">{{ $t('m.Guide_Drawer_Problems') }}</span>
+              <span class="muted-text">{{ $t('m.Guide_Drawer_Problems_Sync') }}</span>
             </div>
             <el-table
               v-if="activeNode.problems && activeNode.problems.length > 0"
@@ -480,36 +518,59 @@
               border
               style="width: 100%; margin-top: 8px"
             >
-              <el-table-column label="状态" width="76" align="center">
+              <el-table-column :label="$t('m.Guide_Col_Status')" width="76" align="center">
                 <template slot-scope="{ row }">
                   <el-tag v-if="row.userStatus === 'ac'" size="mini" type="success" effect="dark">AC</el-tag>
-                  <el-tag v-else-if="row.userStatus === 'attempted'" size="mini" type="warning" effect="plain">尝试过</el-tag>
+                  <el-tag v-else-if="row.userStatus === 'attempted'" size="mini" type="warning" effect="plain">
+                    {{ $t('m.Guide_Status_Attempted') }}
+                  </el-tag>
                   <span v-else class="muted-text">—</span>
                 </template>
               </el-table-column>
-              <el-table-column prop="problemId" label="题号" width="90"></el-table-column>
-              <el-table-column prop="title" label="题目名称" show-overflow-tooltip>
+              <el-table-column prop="problemId" :label="$t('m.Guide_Col_Problem_Id')" width="84"></el-table-column>
+              <el-table-column prop="title" :label="$t('m.Guide_Col_Problem_Title')" show-overflow-tooltip>
                 <template slot-scope="{ row }">
-                  <a @click="goProblem(row.problemId, activeNode.trainingId)">{{ row.title }}</a>
+                  <a @click="goProblem(row.problemId, row.trainingId)">{{ row.title }}</a>
                 </template>
               </el-table-column>
-              <el-table-column label="操作" width="66" align="center">
+              <el-table-column :label="$t('m.Guide_Col_Difficulty')" width="78" align="center">
                 <template slot-scope="{ row }">
-                  <el-button type="text" size="mini" @click="goProblem(row.problemId, activeNode.trainingId)">做题</el-button>
+                  <el-tag
+                    v-if="getProblemLevel(row.difficulty)"
+                    size="mini"
+                    effect="dark"
+                    :style="{
+                      backgroundColor: getProblemLevel(row.difficulty).color,
+                      borderColor: getProblemLevel(row.difficulty).color,
+                      color: '#fff',
+                    }"
+                  >
+                    {{ getProblemLevelName(row.difficulty) }}
+                  </el-tag>
+                  <span v-else class="muted-text">—</span>
+                </template>
+              </el-table-column>
+              <el-table-column :label="$t('m.Guide_Col_Action')" width="66" align="center">
+                <template slot-scope="{ row }">
+                  <el-button type="text" size="mini" @click="goProblem(row.problemId, row.trainingId)">
+                    {{ $t('m.Guide_Action_Solve') }}
+                  </el-button>
                 </template>
               </el-table-column>
             </el-table>
             <div v-else class="muted-text" style="margin-top: 8px">
-              该节点暂未绑定题目，管理员可在后台绑定训练题单或填写题号列表。
+              {{ $t('m.Guide_No_Node_Problems') }}
             </div>
           </div>
 
           <!-- 核心参考模板 -->
           <div v-if="activeNodeTemplate">
             <div class="drawer-block-head">
-              <span class="drawer-block-title" style="margin-bottom: 0">核心模板（{{ langDisplayName }}）</span>
+              <span class="drawer-block-title" style="margin-bottom: 0">
+                {{ $t('m.Guide_Drawer_Template', { lang: langDisplayName }) }}
+              </span>
               <el-button type="text" size="mini" icon="el-icon-document-copy" @click="copyText(activeNodeTemplate)">
-                复制代码
+                {{ $t('m.Guide_Copy_Code') }}
               </el-button>
             </div>
             <pre class="code-box" style="margin-top: 8px"><code>{{ activeNodeTemplate }}</code></pre>
@@ -517,7 +578,7 @@
 
           <!-- 配套资料 -->
           <div v-if="activeNodeDocs.length > 0">
-            <div class="drawer-block-title">配套参考资料</div>
+            <div class="drawer-block-title">{{ $t('m.Guide_Drawer_Docs') }}</div>
             <div class="doc-links-wrap">
               <a
                 v-for="(doc, i) in activeNodeDocs"
@@ -535,14 +596,14 @@
         </div>
 
         <div class="drawer-footer">
-          <el-button size="small" @click="drawerVisible = false">关闭</el-button>
+          <el-button size="small" @click="drawerVisible = false">{{ $t('m.Guide_Close') }}</el-button>
           <el-button
             v-if="activeNode.trainingId"
             type="primary"
             size="small"
             @click="goTraining(activeNode.trainingId)"
           >
-            进入完整题单 #{{ activeNode.trainingId }} →
+            {{ $t('m.Guide_Enter_Full_Training', { id: activeNode.trainingId }) }}
           </el-button>
         </div>
       </div>
@@ -553,9 +614,11 @@
 <script>
 import api from '@/common/api';
 import myMessage from '@/common/message';
+import { PROBLEM_LEVEL } from '@/common/constants';
 import { mapGetters, mapState } from 'vuex';
 
 const JUDGE_READ_STORAGE_KEY = 'USTS_OJ_GUIDE_JUDGE_READ';
+const NODE_OPENED_STORAGE_KEY = 'USTS_OJ_GUIDE_NODE_OPENED';
 const GUIDE_LANG_STORAGE_KEY = 'USTS_OJ_GUIDE_LANG';
 
 export default {
@@ -563,6 +626,7 @@ export default {
   data() {
     return {
       loading: false,
+      viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1200,
       guide: {
         authenticated: false,
         username: '',
@@ -579,6 +643,7 @@ export default {
           startedNodeDone: false,
           warmupProblemId: null,
           warmupProblemTitle: null,
+          warmupTrainingId: null,
         },
         nextAction: null,
         stages: [],
@@ -586,6 +651,7 @@ export default {
       selectedGoal: 'starter',
       selectedLang: localStorage.getItem(GUIDE_LANG_STORAGE_KEY) || 'cpp',
       judgeReadDone: localStorage.getItem(JUDGE_READ_STORAGE_KEY) === '1',
+      nodeOpenedDone: localStorage.getItem(NODE_OPENED_STORAGE_KEY) === '1',
       activeStageId: null,
       showAllStages: false,
       highlightedNodeId: null,
@@ -596,35 +662,87 @@ export default {
       selectedIoScenario: 'single',
       recentContests: [],
       recentDiscussions: [],
-      toolTiles: [
-        { key: 'judge', title: '评测结果排错', sub: 'WA / TLE / RE / CE 原因' },
-        { key: 'io', title: '多组 I/O 模板', sub: '单组 / T 组 / EOF 快读' },
-        { key: 'rules', title: 'ACM 与 OI 赛制', sub: '罚时、封榜与达分时间' },
-      ],
+      discussionsFetched: false,
       judgeStatuses: [
-        { code: 'AC', name: 'Accepted', cls: 'status-green', meaning: '程序通过全部测试点。', tip: '系统已自动同步本题 AC 进度。' },
-        { code: 'WA', name: 'Wrong Answer', cls: 'status-red', meaning: '输出结果与标准答案不一致。', tip: '优先排查边界样例、int 溢出（改用 long long）以及是否输出了多余提示语。' },
-        { code: 'TLE', name: 'Time Limit Exceeded', cls: 'status-yellow', meaning: '运行时间超出题目限制。', tip: '估算算法复杂度；C++ 加上 ios::sync_with_stdio(false); cin.tie(nullptr); 并用 "\\n" 替代 endl。' },
-        { code: 'RE', name: 'Runtime Error', cls: 'status-red', meaning: '程序运行异常崩溃。', tip: '排查数组下标越界、除零错误、递归爆栈或局部大数组（请开在全局区）。' },
-        { code: 'MLE', name: 'Memory Limit Exceeded', cls: 'status-yellow', meaning: '内存超过上限。', tip: '10^7 个 int 约 40MB；考虑滚动数组或检查 BFS 是否重复入队。' },
-        { code: 'CE', name: 'Compile Error', cls: 'status-gray', meaning: '代码未通过编译检查。', tip: '优先核对提交语言是否选错；Java 主类名须为 Main 且不能带 package。' },
-        { code: 'PE', name: 'Presentation Error', cls: 'status-purple', meaning: '空格或换行格式与要求不符。', tip: '核对行末空格与每组数据之间的空行要求。' },
+        {
+          code: 'AC',
+          name: 'Accepted',
+          cls: 'status-green',
+          meaning: '程序通过全部测试点。',
+          meaningEn: 'Your solution passed all test cases.',
+          tip: '系统已自动同步本题 AC 进度。',
+          tipEn: 'Your AC progress is automatically synced to the roadmap.',
+        },
+        {
+          code: 'WA',
+          name: 'Wrong Answer',
+          cls: 'status-red',
+          meaning: '输出结果与标准答案不一致。',
+          meaningEn: 'Output does not match the expected answer.',
+          tip: '优先排查边界样例、int 溢出（改用 long long）以及是否输出了多余提示语。',
+          tipEn: 'Check corner cases, 32-bit int overflow (use long long), and extra debug output.',
+        },
+        {
+          code: 'TLE',
+          name: 'Time Limit Exceeded',
+          cls: 'status-yellow',
+          meaning: '运行时间超出题目限制。',
+          meaningEn: 'Execution time exceeded the problem limit.',
+          tip: '估算算法复杂度；C++ 加上 ios::sync_with_stdio(false); cin.tie(nullptr); 并用 "\\n" 替代 endl。',
+          tipEn: 'Optimize time complexity; in C++ disable stdio sync and use "\\n" instead of endl.',
+        },
+        {
+          code: 'RE',
+          name: 'Runtime Error',
+          cls: 'status-red',
+          meaning: '程序运行异常崩溃。',
+          meaningEn: 'Program crashed with an unhandled runtime fault.',
+          tip: '排查数组下标越界、除零错误、递归爆栈或局部大数组（请开在全局区）。',
+          tipEn: 'Check out-of-bounds indexing, division by zero, deep recursion, or oversized stack arrays.',
+        },
+        {
+          code: 'MLE',
+          name: 'Memory Limit Exceeded',
+          cls: 'status-yellow',
+          meaning: '内存超过上限。',
+          meaningEn: 'Memory usage exceeded the problem limit.',
+          tip: '10^7 个 int 约 40MB；考虑滚动数组或检查 BFS 是否重复入队。',
+          tipEn: '10^7 ints take ~40 MB; consider rolling arrays or marking visited nodes before pushing in BFS.',
+        },
+        {
+          code: 'CE',
+          name: 'Compile Error',
+          cls: 'status-gray',
+          meaning: '代码未通过编译检查。',
+          meaningEn: 'Source code failed to compile.',
+          tip: '优先核对提交语言是否选错；Java 主类名须为 Main 且不能带 package。',
+          tipEn: 'Verify the selected language; Java solutions must use public class Main without a package statement.',
+        },
+        {
+          code: 'PE',
+          name: 'Presentation Error',
+          cls: 'status-purple',
+          meaning: '空格或换行格式与要求不符。',
+          meaningEn: 'Whitespace or newline formatting differs from specification.',
+          tip: '核对行末空格与每组数据之间的空行要求。',
+          tipEn: 'Check trailing spaces and blank-line requirements between test cases.',
+        },
       ],
       ioTemplates: {
         single: {
-          label: '单组输入',
+          labelKey: 'm.Guide_Io_Single',
           cpp: '#include <bits/stdc++.h>\nusing namespace std;\nlong long a, b;\nint main()\n{\n    cin >> a >> b;\n    cout << a << \' \' << b << \'\\n\';\n    return 0;\n}',
           python: 'a, b = map(int, input().split())\nprint(a, b)',
           java: 'import java.util.*;\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        System.out.println(sc.nextLong() + " " + sc.nextLong());\n    }\n}',
         },
         multiT: {
-          label: 'T 组数据',
+          labelKey: 'm.Guide_Io_MultiT',
           cpp: '#include <bits/stdc++.h>\nusing namespace std;\nlong long a, b;\nint main()\n{\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    int T;\n    cin >> T;\n    while (T--)\n    {\n        cin >> a >> b;\n        cout << a << \' \' << b << \'\\n\';\n    }\n    return 0;\n}',
           python: 'import sys\ninput = sys.stdin.readline\nfor _ in range(int(input())):\n    a, b = map(int, input().split())\n    print(a, b)',
           java: 'import java.util.*;\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        int T = sc.nextInt();\n        while (T-- > 0) {\n            System.out.println(sc.nextLong() + " " + sc.nextLong());\n        }\n    }\n}',
         },
         eof: {
-          label: '读到 EOF',
+          labelKey: 'm.Guide_Io_Eof',
           cpp: '#include <bits/stdc++.h>\nusing namespace std;\nlong long a, b;\nint main()\n{\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    while (cin >> a >> b)\n    {\n        cout << a << \' \' << b << \'\\n\';\n    }\n    return 0;\n}',
           python: 'import sys\nfor line in sys.stdin:\n    if not line.strip():\n        continue\n    a, b = map(int, line.split())\n    print(a, b)',
           java: 'import java.util.*;\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        while (sc.hasNextLong()) {\n            System.out.println(sc.nextLong() + " " + sc.nextLong());\n        }\n    }\n}',
@@ -633,13 +751,57 @@ export default {
     };
   },
   mounted() {
+    window.addEventListener('resize', this.handleWindowResize);
     this.initData();
   },
+  beforeDestroy() {
+    window.removeEventListener('resize', this.handleWindowResize);
+  },
   computed: {
-    ...mapState(['websiteConfig']),
-    ...mapGetters(['isAuthenticated']),
+    ...mapState(['websiteConfig', 'websiteConfigLoaded']),
+    ...mapGetters(['isAuthenticated', 'webLanguage']),
+    isEnglish() {
+      return this.webLanguage === 'en-US';
+    },
+    showPublicDiscussion() {
+      return Boolean(
+        this.websiteConfigLoaded &&
+          this.websiteConfig &&
+          this.websiteConfig.openPublicDiscussion
+      );
+    },
     drawerSize() {
-      return window.innerWidth < 768 ? '100%' : '580px';
+      return this.viewportWidth < 768 ? '100%' : '580px';
+    },
+    toolTiles() {
+      return [
+        {
+          key: 'judge',
+          title: this.$i18n.t('m.Guide_Tool_Judge_Title'),
+          sub: this.$i18n.t('m.Guide_Tool_Judge_Sub'),
+        },
+        {
+          key: 'io',
+          title: this.$i18n.t('m.Guide_Tool_Io_Title'),
+          sub: this.$i18n.t('m.Guide_Tool_Io_Sub'),
+        },
+        {
+          key: 'rules',
+          title: this.$i18n.t('m.Guide_Tool_Rules_Title'),
+          sub: this.$i18n.t('m.Guide_Tool_Rules_Sub'),
+        },
+      ];
+    },
+    difficultyMetaMap() {
+      const map = {};
+      Object.keys(PROBLEM_LEVEL).forEach((k) => {
+        const item = PROBLEM_LEVEL[k];
+        map[item.name['zh-CN']] = item;
+        if (item.name['en-US']) {
+          map[item.name['en-US']] = item;
+        }
+      });
+      return map;
     },
     overallPct() {
       if (this.guide.pathTotalCount > 0) {
@@ -668,80 +830,95 @@ export default {
     },
     heroTitle() {
       if (!this.guide.authenticated) {
-        return '系统化刷题路线，从第一道 A+B 到算法竞赛';
+        return this.$i18n.t('m.Guide_Hero_Guest_Title');
       }
       const next = this.guide.nextAction;
       if (this.guide.totalAcCount === 0) {
-        return `你好 ${this.guide.username}，从这里完成你的第一道 AC`;
+        return this.$i18n.t('m.Guide_Hero_Zero_AC_Title', { user: this.guide.username });
       }
       if (next && next.reason === 'all_done') {
-        return `太棒了 ${this.guide.username}，当前路线已全部通关！`;
+        return this.$i18n.t('m.Guide_Hero_All_Done_Title', { user: this.guide.username });
       }
       if (next && next.stageCode) {
-        return `欢迎回来，${this.guide.username} — 正在进行 ${next.stageCode}：${next.stageTitle}`;
+        return this.$i18n.t('m.Guide_Hero_Stage_Title', {
+          user: this.guide.username,
+          code: next.stageCode,
+          title: next.stageTitle,
+        });
       }
-      return `欢迎回来，${this.guide.username}`;
+      return this.$i18n.t('m.Guide_Hero_Welcome_Title', { user: this.guide.username });
     },
     heroSubtitle() {
       if (!this.guide.authenticated) {
-        return '按阶段串联站内题单与核心模板，登录后自动根据你的过题情况匹配当前阶段。';
+        return this.$i18n.t('m.Guide_Hero_Guest_Sub');
       }
       const next = this.guide.nextAction;
       if (next && next.problemId) {
-        const prefix = next.reason === 'continue_attempted' ? '优先攻克已尝试题目：' : '下一道推荐题目：';
-        return `${prefix}${next.problemId} ${next.problemTitle}（所属节点：${next.nodeTitle}）`;
+        const key =
+          next.reason === 'continue_attempted'
+            ? 'm.Guide_Hero_Continue_Attempted'
+            : 'm.Guide_Hero_Next_Problem';
+        return this.$i18n.t(key, {
+          pid: next.problemId,
+          title: next.problemTitle,
+          node: next.nodeTitle,
+        });
       }
       if (next && next.nodeTitle) {
-        return `当前推荐节点：${next.nodeTitle}，点击右侧按钮查看学习要点与参考模板。`;
+        return this.$i18n.t('m.Guide_Hero_Open_Node_Sub', { node: next.nodeTitle });
       }
-      return '持续保持刷题节奏，在比赛与题库中巩固所学知识点。';
+      return this.$i18n.t('m.Guide_Hero_Default_Sub');
     },
     heroPrimaryBtnText() {
       if (!this.guide.authenticated) {
-        return '登录并同步过题进度 →';
+        return this.$i18n.t('m.Guide_Btn_Login_Sync');
       }
       const next = this.guide.nextAction;
       if (next && next.problemId) {
         return next.reason === 'continue_attempted'
-          ? `继续攻克：${next.problemId} →`
-          : `去做下一题：${next.problemId} →`;
+          ? this.$i18n.t('m.Guide_Btn_Continue_Problem', { pid: next.problemId })
+          : this.$i18n.t('m.Guide_Btn_Next_Problem', { pid: next.problemId });
       }
       if (next && next.nodeTitle) {
-        return `进入节点：${next.nodeTitle} →`;
+        return this.$i18n.t('m.Guide_Btn_Enter_Node', { node: next.nodeTitle });
       }
-      return '前往题库自由刷题 →';
+      return this.$i18n.t('m.Guide_Btn_Go_Problem_Bank');
     },
     onboardingSteps() {
       const ob = this.guide.onboarding || {};
-      const warmupLabel = ob.warmupProblemId ? `题目 ${ob.warmupProblemId}` : '站内任意入门题';
+      const warmupLabel = ob.warmupProblemId
+        ? this.$i18n.t('m.Guide_Onboard_Warmup_Problem', { pid: ob.warmupProblemId })
+        : this.$i18n.t('m.Guide_Onboard_Warmup_Any');
       return [
         {
           key: 'account',
-          label: '账号登录',
-          tip: '登录账号后，系统将根据你的真实过题情况自动同步进度与推荐题目。',
-          btn: '立即登录',
+          label: this.$i18n.t('m.Guide_Onboard_Account_Label'),
+          tip: this.$i18n.t('m.Guide_Onboard_Account_Tip'),
+          btn: this.$i18n.t('m.Guide_Onboard_Account_Btn'),
           done: Boolean(ob.accountDone),
         },
         {
           key: 'judge',
-          label: '读懂评测',
-          tip: '30 秒了解 AC / WA / TLE / RE 的含义与排查方法，提交不再迷茫。',
-          btn: '展开排错速查并打卡',
+          label: this.$i18n.t('m.Guide_Onboard_Judge_Label'),
+          tip: this.$i18n.t('m.Guide_Onboard_Judge_Tip'),
+          btn: this.$i18n.t('m.Guide_Onboard_Judge_Btn'),
           done: Boolean(this.judgeReadDone || ob.firstAcDone),
         },
         {
           key: 'firstAc',
-          label: '首题热身',
-          tip: `完成你的第一道 Accepted（推荐热身：${warmupLabel}）。`,
-          btn: ob.warmupProblemId ? `去做 ${ob.warmupProblemId}` : '去题库挑首题',
+          label: this.$i18n.t('m.Guide_Onboard_First_Label'),
+          tip: this.$i18n.t('m.Guide_Onboard_First_Tip', { target: warmupLabel }),
+          btn: ob.warmupProblemId
+            ? this.$i18n.t('m.Guide_Onboard_First_Btn_With_Pid', { pid: ob.warmupProblemId })
+            : this.$i18n.t('m.Guide_Onboard_First_Btn_Fallback'),
           done: Boolean(ob.firstAcDone),
         },
         {
           key: 'startNode',
-          label: '开启题单',
-          tip: '点开当前阶段的第一个知识节点，按阶段循序推进。',
-          btn: '打开起点节点',
-          done: Boolean(ob.startedNodeDone),
+          label: this.$i18n.t('m.Guide_Onboard_Node_Label'),
+          tip: this.$i18n.t('m.Guide_Onboard_Node_Tip'),
+          btn: this.$i18n.t('m.Guide_Onboard_Node_Btn'),
+          done: Boolean(ob.startedNodeDone || this.nodeOpenedDone),
         },
       ];
     },
@@ -781,7 +958,9 @@ export default {
       if (!this.activeNode || !this.activeNode.docLinks) return [];
       try {
         const parsed = JSON.parse(this.activeNode.docLinks);
-        return Array.isArray(parsed) ? parsed.filter((d) => d && d.title && d.url) : [];
+        return Array.isArray(parsed)
+          ? parsed.filter((d) => d && d.title && this.isSafeDocUrl(d.url))
+          : [];
       } catch (e) {
         return [];
       }
@@ -791,12 +970,24 @@ export default {
     isAuthenticated() {
       this.fetchLearningGuide();
     },
+    showPublicDiscussion: {
+      immediate: true,
+      handler(canShow) {
+        if (canShow && !this.discussionsFetched) {
+          this.fetchRecentDiscussions();
+        } else if (!canShow) {
+          this.recentDiscussions = [];
+        }
+      },
+    },
   },
   methods: {
+    handleWindowResize() {
+      this.viewportWidth = window.innerWidth;
+    },
     initData() {
       this.fetchLearningGuide();
       this.fetchRecentContests();
-      this.fetchRecentDiscussions();
     },
     fetchLearningGuide() {
       this.loading = true;
@@ -812,6 +1003,16 @@ export default {
             }
           } else if (this.guide.stages && this.guide.stages.length > 0) {
             this.activeStageId = this.guide.stages[0].id;
+          }
+          // 若节点详情抽屉处于打开状态，同步更新为最新进度对象
+          if (this.activeNode) {
+            const refreshed = this.allNodesMap[this.activeNode.id];
+            if (refreshed) {
+              this.activeNode = refreshed;
+            } else {
+              this.drawerVisible = false;
+              this.activeNode = null;
+            }
           }
           this.loading = false;
         },
@@ -829,6 +1030,11 @@ export default {
       );
     },
     fetchRecentDiscussions() {
+      if (!this.showPublicDiscussion) {
+        this.recentDiscussions = [];
+        return;
+      }
+      this.discussionsFetched = true;
       api.getDiscussionList(3, { currentPage: 1 }).then(
         (res) => {
           const page = res.data.data;
@@ -836,6 +1042,37 @@ export default {
         },
         () => {}
       );
+    },
+    isSafeDocUrl(url) {
+      if (!url || typeof url !== 'string') return false;
+      const trimmed = url.trim();
+      if (!trimmed || /[\s\x00-\x1f\x7f]/.test(trimmed)) return false;
+      return /^(https?:\/\/[^/]|\/(?!\/))/i.test(trimmed);
+    },
+    getProblemLevel(diff) {
+      return diff != null ? PROBLEM_LEVEL[String(diff)] || null : null;
+    },
+    getProblemLevelName(diff) {
+      const level = this.getProblemLevel(diff);
+      if (!level) return '';
+      return level.name[this.webLanguage] || level.name['zh-CN'];
+    },
+    formatNodeDifficulty(diffText) {
+      const text = diffText || '入门';
+      const meta = this.difficultyMetaMap[text];
+      if (meta) {
+        return meta.name[this.webLanguage] || meta.name['zh-CN'];
+      }
+      return text;
+    },
+    nodeDifficultyTagStyle(diffText) {
+      const meta = this.difficultyMetaMap[diffText || '入门'];
+      const color = meta ? meta.color : '#909399';
+      return {
+        backgroundColor: color,
+        borderColor: color,
+        color: '#fff',
+      };
     },
     handleGoalChange(goal) {
       const match = (this.guide.stages || []).find((s) => s.targetLevel === goal);
@@ -854,8 +1091,7 @@ export default {
       }
       const next = this.guide.nextAction;
       if (next && next.problemId) {
-        const node = next.nodeId ? this.allNodesMap[next.nodeId] : null;
-        this.goProblem(next.problemId, node ? node.trainingId : null);
+        this.goProblem(next.problemId, next.trainingId);
         return;
       }
       if (next && next.nodeId && this.allNodesMap[next.nodeId]) {
@@ -877,19 +1113,25 @@ export default {
             el.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }
         });
-        myMessage.success('已打卡「读懂评测」，可点击下方各状态查看排查建议');
+        myMessage.success(this.$i18n.t('m.Guide_Onboard_Judge_Checked'));
       } else if (key === 'firstAc') {
-        const pid = this.guide.onboarding && this.guide.onboarding.warmupProblemId;
-        if (pid) {
-          this.goProblem(pid, null);
+        const ob = this.guide.onboarding || {};
+        if (ob.warmupProblemId) {
+          this.goProblem(ob.warmupProblemId, ob.warmupTrainingId);
         } else {
           this.$router.push('/problem');
         }
       } else if (key === 'startNode') {
-        const firstStage = this.guide.stages && this.guide.stages[0];
-        const firstNode = firstStage && firstStage.nodes && firstStage.nodes[0];
-        if (firstNode) {
-          this.openNodeDrawer(firstNode);
+        const nextNodeId = this.guide.nextAction && this.guide.nextAction.nodeId;
+        let targetNode = nextNodeId ? this.allNodesMap[nextNodeId] : null;
+        if (!targetNode) {
+          const nonEmptyStage = (this.guide.stages || []).find(
+            (st) => st.nodes && st.nodes.length > 0
+          );
+          targetNode = nonEmptyStage ? nonEmptyStage.nodes[0] : null;
+        }
+        if (targetNode) {
+          this.openNodeDrawer(targetNode);
         } else {
           this.$router.push('/training');
         }
@@ -918,6 +1160,10 @@ export default {
     openNodeDrawer(node) {
       this.activeNode = node;
       this.drawerVisible = true;
+      if (!this.nodeOpenedDone) {
+        this.nodeOpenedDone = true;
+        localStorage.setItem(NODE_OPENED_STORAGE_KEY, '1');
+      }
     },
     toggleTool(key) {
       this.openToolKey = this.openToolKey === key ? null : key;
@@ -935,9 +1181,9 @@ export default {
       return 'info';
     },
     nodeStatusText(status) {
-      if (status === 'done') return '已通关';
-      if (status === 'doing') return '学习中';
-      return '未开始';
+      if (status === 'done') return this.$i18n.t('m.Guide_Node_Done');
+      if (status === 'doing') return this.$i18n.t('m.Guide_Node_Doing');
+      return this.$i18n.t('m.Guide_Node_Todo');
     },
     goProblem(problemId, trainingId) {
       if (trainingId && this.isAuthenticated) {
@@ -982,13 +1228,27 @@ export default {
       });
     },
     copyText(text) {
+      const onSuccess = () => myMessage.success(this.$i18n.t('m.Guide_Copy_Success'));
+      const onError = () => myMessage.error(this.$i18n.t('m.Guide_Copy_Fail'));
       if (this.$copyText) {
-        this.$copyText(text).then(
-          () => myMessage.success('代码模板已复制'),
-          () => myMessage.error('复制失败')
-        );
-      } else if (navigator.clipboard) {
-        navigator.clipboard.writeText(text).then(() => myMessage.success('代码模板已复制'));
+        this.$copyText(text).then(onSuccess, onError);
+      } else if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(onSuccess, onError);
+      } else {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          const ok = document.execCommand('copy');
+          document.body.removeChild(ta);
+          if (ok) onSuccess();
+          else onError();
+        } catch (e) {
+          onError();
+        }
       }
     },
   },
@@ -1520,6 +1780,10 @@ export default {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 22px;
+}
+
+.two-col.is-single {
+  grid-template-columns: 1fr;
 }
 
 .more-link {

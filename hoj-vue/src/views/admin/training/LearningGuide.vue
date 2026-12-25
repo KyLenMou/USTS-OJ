@@ -5,14 +5,19 @@
         <span class="panel-title home-title">{{ $t('m.Admin_Learning_Guide') }}</span>
         <div>
           <el-button type="primary" size="small" icon="el-icon-plus" @click="openStageDialog()">
-            新增学习阶段
+            {{ $t('m.Admin_Guide_Add_Stage') }}
           </el-button>
-          <el-button size="small" icon="el-icon-refresh" @click="loadList">刷新</el-button>
+          <el-button size="small" icon="el-icon-refresh" @click="loadList">
+            {{ $t('m.Admin_Guide_Refresh') }}
+          </el-button>
         </div>
       </div>
 
       <div v-loading="loading">
-        <el-empty v-if="stageList.length === 0" description="暂无学习阶段，请点击右上角新增"></el-empty>
+        <el-empty
+          v-if="stageList.length === 0"
+          :description="$t('m.Admin_Guide_Empty_Stages')"
+        ></el-empty>
 
         <el-card
           v-for="item in stageList"
@@ -24,50 +29,91 @@
             <div class="stage-meta">
               <el-tag size="small" effect="dark">{{ item.stage.code }}</el-tag>
               <strong class="stage-name">{{ item.stage.title }}</strong>
-              <el-tag size="mini" type="info">排序 {{ item.stage.sortOrder }}</el-tag>
+              <el-tag size="mini" type="info">
+                {{ $t('m.Admin_Guide_Sort_Prefix', { order: item.stage.sortOrder }) }}
+              </el-tag>
               <el-tag size="mini" :type="item.stage.status ? 'success' : 'danger'">
-                {{ item.stage.status ? '启用' : '隐藏' }}
+                {{ item.stage.status ? $t('m.Admin_Guide_Enabled') : $t('m.Admin_Guide_Hidden') }}
               </el-tag>
               <span class="stage-sub">{{ item.stage.subtitle }}</span>
             </div>
             <div class="stage-actions">
               <el-button type="primary" plain size="mini" icon="el-icon-plus" @click="openNodeDialog(item.stage.id)">
-                新增节点
+                {{ $t('m.Admin_Guide_Add_Node') }}
               </el-button>
-              <el-button size="mini" icon="el-icon-edit" @click="openStageDialog(item.stage)">编辑阶段</el-button>
-              <el-button type="danger" plain size="mini" icon="el-icon-delete" @click="deleteStage(item.stage)">删除</el-button>
+              <el-button size="mini" icon="el-icon-edit" @click="openStageDialog(item.stage)">
+                {{ $t('m.Admin_Guide_Edit_Stage') }}
+              </el-button>
+              <el-button type="danger" plain size="mini" icon="el-icon-delete" @click="deleteStage(item.stage)">
+                {{ $t('m.Admin_Guide_Delete') }}
+              </el-button>
             </div>
           </div>
 
           <el-table :data="item.nodes" size="small" border style="width: 100%">
-            <el-table-column prop="sortOrder" label="排序" width="66" align="center"></el-table-column>
-            <el-table-column prop="title" label="节点标题" min-width="160"></el-table-column>
-            <el-table-column prop="difficulty" label="难度" width="84" align="center"></el-table-column>
-            <el-table-column label="绑定题单 / 题目" min-width="180">
+            <el-table-column
+              prop="sortOrder"
+              :label="$t('m.Admin_Guide_Col_Sort')"
+              width="66"
+              align="center"
+            ></el-table-column>
+            <el-table-column
+              prop="title"
+              :label="$t('m.Admin_Guide_Col_Node_Title')"
+              min-width="160"
+            ></el-table-column>
+            <el-table-column
+              :label="$t('m.Admin_Guide_Col_Difficulty')"
+              width="96"
+              align="center"
+            >
+              <template slot-scope="{ row }">
+                <el-tag
+                  size="mini"
+                  effect="dark"
+                  :style="difficultyTagStyle(row.difficulty)"
+                >
+                  {{ row.difficulty || '入门' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column :label="$t('m.Admin_Guide_Col_Binding')" min-width="180">
               <template slot-scope="{ row }">
                 <el-tag v-if="row.trainingId" size="mini" style="margin-right: 6px">
-                  题单 #{{ row.trainingId }}
+                  {{ $t('m.Admin_Guide_Training_Badge', { id: row.trainingId }) }}
                 </el-tag>
                 <span v-if="row.problemIds" class="mono-text">{{ row.problemIds }}</span>
-                <span v-if="!row.trainingId && !row.problemIds" class="muted">未绑定</span>
+                <span v-if="!row.trainingId && !row.problemIds" class="muted">
+                  {{ $t('m.Admin_Guide_Unbound') }}
+                </span>
               </template>
             </el-table-column>
-            <el-table-column label="通关 / 标签折算" width="145" align="center">
+            <el-table-column
+              :label="$t('m.Admin_Guide_Col_Threshold')"
+              width="145"
+              align="center"
+            >
               <template slot-scope="{ row }">
-                <span>{{ row.passThreshold }}% / {{ row.tagMasteryTarget }} 题</span>
+                <span>
+                  {{ $t('m.Admin_Guide_Threshold_Unit', { pct: row.passThreshold, cnt: row.tagMasteryTarget }) }}
+                </span>
               </template>
             </el-table-column>
-            <el-table-column label="状态" width="76" align="center">
+            <el-table-column :label="$t('m.Admin_Guide_Col_Status')" width="84" align="center">
               <template slot-scope="{ row }">
                 <el-tag size="mini" :type="row.status ? 'success' : 'info'">
-                  {{ row.status ? '启用' : '隐藏' }}
+                  {{ row.status ? $t('m.Admin_Guide_Enabled') : $t('m.Admin_Guide_Hidden') }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="150" align="center">
+            <el-table-column :label="$t('m.Admin_Guide_Col_Action')" width="150" align="center">
               <template slot-scope="{ row }">
-                <el-button type="text" size="mini" @click="openNodeDialog(item.stage.id, row)">编辑</el-button>
-                <el-button type="text" size="mini" style="color: #f56c6c" @click="deleteNode(row)">删除</el-button>
+                <el-button type="text" size="mini" @click="openNodeDialog(item.stage.id, row)">
+                  {{ $t('m.Admin_Guide_Edit') }}
+                </el-button>
+                <el-button type="text" size="mini" style="color: #f56c6c" @click="deleteNode(row)">
+                  {{ $t('m.Admin_Guide_Delete') }}
+                </el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -77,51 +123,71 @@
 
     <!-- 阶段编辑弹窗 -->
     <el-dialog
-      :title="stageForm.id ? '编辑学习阶段' : '新增学习阶段'"
+      :title="stageForm.id ? $t('m.Admin_Guide_Edit_Stage_Dialog') : $t('m.Admin_Guide_Add_Stage')"
       :visible.sync="stageDialogVisible"
       width="520px"
     >
-      <el-form :model="stageForm" label-width="92px" size="small">
-        <el-form-item label="阶段编号" required>
-          <el-input v-model="stageForm.code" placeholder="例如 Stage 1"></el-input>
+      <el-form :model="stageForm" label-width="96px" size="small">
+        <el-form-item :label="$t('m.Admin_Guide_Stage_Code')" required>
+          <el-input
+            v-model="stageForm.code"
+            maxlength="32"
+            :placeholder="$t('m.Admin_Guide_Stage_Code_Ph')"
+          ></el-input>
         </el-form-item>
-        <el-form-item label="阶段标题" required>
-          <el-input v-model="stageForm.title" placeholder="例如 语法与 OJ 入门"></el-input>
+        <el-form-item :label="$t('m.Admin_Guide_Stage_Title')" required>
+          <el-input
+            v-model="stageForm.title"
+            maxlength="100"
+            :placeholder="$t('m.Admin_Guide_Stage_Title_Ph')"
+          ></el-input>
         </el-form-item>
-        <el-form-item label="阶段简介">
-          <el-input v-model="stageForm.subtitle" placeholder="一句话说明本阶段定位"></el-input>
+        <el-form-item :label="$t('m.Admin_Guide_Stage_Sub')">
+          <el-input
+            v-model="stageForm.subtitle"
+            maxlength="255"
+            :placeholder="$t('m.Admin_Guide_Stage_Sub_Ph')"
+          ></el-input>
         </el-form-item>
-        <el-form-item label="目标方向">
+        <el-form-item :label="$t('m.Admin_Guide_Target_Level')">
           <el-select v-model="stageForm.targetLevel" style="width: 100%">
-            <el-option label="零基础入门 (starter)" value="starter"></el-option>
-            <el-option label="课程与算法基础 (algo)" value="algo"></el-option>
-            <el-option label="竞赛高阶冲刺 (contest)" value="contest"></el-option>
+            <el-option :label="$t('m.Admin_Guide_Target_Starter')" value="starter"></el-option>
+            <el-option :label="$t('m.Admin_Guide_Target_Algo')" value="algo"></el-option>
+            <el-option :label="$t('m.Admin_Guide_Target_Contest')" value="contest"></el-option>
           </el-select>
         </el-form-item>
-        <el-form-item label="排序">
+        <el-form-item :label="$t('m.Admin_Guide_Col_Sort')">
           <el-input-number v-model="stageForm.sortOrder" :min="0" :max="999"></el-input-number>
         </el-form-item>
-        <el-form-item label="状态">
-          <el-switch v-model="stageForm.status" active-text="启用" inactive-text="隐藏"></el-switch>
+        <el-form-item :label="$t('m.Admin_Guide_Col_Status')">
+          <el-switch
+            v-model="stageForm.status"
+            :active-text="$t('m.Admin_Guide_Enabled')"
+            :inactive-text="$t('m.Admin_Guide_Hidden')"
+          ></el-switch>
         </el-form-item>
       </el-form>
       <span slot="footer">
-        <el-button size="small" @click="stageDialogVisible = false">取消</el-button>
-        <el-button type="primary" size="small" :loading="saving" @click="saveStage">保存</el-button>
+        <el-button size="small" @click="stageDialogVisible = false">
+          {{ $t('m.Admin_Guide_Cancel') }}
+        </el-button>
+        <el-button type="primary" size="small" :loading="saving" @click="saveStage">
+          {{ $t('m.Admin_Guide_Save') }}
+        </el-button>
       </span>
     </el-dialog>
 
     <!-- 节点编辑弹窗 -->
     <el-dialog
-      :title="nodeForm.id ? '编辑知识节点' : '新增知识节点'"
+      :title="nodeForm.id ? $t('m.Admin_Guide_Edit_Node_Dialog') : $t('m.Admin_Guide_Add_Node_Dialog')"
       :visible.sync="nodeDialogVisible"
       width="740px"
       top="5vh"
     >
-      <el-form :model="nodeForm" label-width="112px" size="small">
+      <el-form :model="nodeForm" label-width="118px" size="small">
         <el-row :gutter="12">
           <el-col :span="12">
-            <el-form-item label="所属阶段" required>
+            <el-form-item :label="$t('m.Admin_Guide_Belong_Stage')" required>
               <el-select v-model="nodeForm.stageId" style="width: 100%">
                 <el-option
                   v-for="item in stageList"
@@ -133,87 +199,124 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="节点标题" required>
-              <el-input v-model="nodeForm.title" placeholder="例如 二分查找与二分答案"></el-input>
+            <el-form-item :label="$t('m.Admin_Guide_Col_Node_Title')" required>
+              <el-input
+                v-model="nodeForm.title"
+                maxlength="100"
+                :placeholder="$t('m.Admin_Guide_Node_Title_Ph')"
+              ></el-input>
             </el-form-item>
           </el-col>
         </el-row>
 
-        <el-form-item label="一句话简介">
-          <el-input v-model="nodeForm.brief" placeholder="卡片上展示的简短说明"></el-input>
+        <el-form-item :label="$t('m.Admin_Guide_Node_Brief')">
+          <el-input
+            v-model="nodeForm.brief"
+            maxlength="255"
+            :placeholder="$t('m.Admin_Guide_Node_Brief_Ph')"
+          ></el-input>
         </el-form-item>
 
         <el-row :gutter="12">
           <el-col :span="8">
-            <el-form-item label="难度标签">
-              <el-input v-model="nodeForm.difficulty" placeholder="入门 / 普及 / 提高"></el-input>
+            <el-form-item :label="$t('m.Admin_Guide_Difficulty_Label')">
+              <el-select
+                v-model="nodeForm.difficulty"
+                filterable
+                allow-create
+                default-first-option
+                :placeholder="$t('m.Admin_Guide_Difficulty_Ph')"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="opt in difficultyPresets"
+                  :key="opt.label"
+                  :label="opt.display"
+                  :value="opt.label"
+                ></el-option>
+              </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="8">
-            <el-form-item label="建议耗时">
-              <el-input v-model="nodeForm.estHours" placeholder="例如 4 小时"></el-input>
+            <el-form-item :label="$t('m.Admin_Guide_Est_Hours')">
+              <el-input
+                v-model="nodeForm.estHours"
+                maxlength="32"
+                :placeholder="$t('m.Admin_Guide_Est_Hours_Ph')"
+              ></el-input>
             </el-form-item>
           </el-col>
           <el-col :span="8">
-            <el-form-item label="排序 / 状态">
-              <el-input-number v-model="nodeForm.sortOrder" :min="0" :max="999" style="width: 96px; margin-right: 8px"></el-input-number>
+            <el-form-item :label="$t('m.Admin_Guide_Sort_Status')">
+              <el-input-number
+                v-model="nodeForm.sortOrder"
+                :min="0"
+                :max="999"
+                style="width: 96px; margin-right: 8px"
+              ></el-input-number>
               <el-switch v-model="nodeForm.status"></el-switch>
             </el-form-item>
           </el-col>
         </el-row>
 
-        <el-form-item label="绑定公开题单">
+        <el-form-item :label="$t('m.Admin_Guide_Bind_Public_Training')">
           <el-select
             v-model="nodeForm.trainingId"
             clearable
             filterable
-            placeholder="可选：绑定已有公开训练题单"
+            remote
+            :remote-method="searchTrainings"
+            :loading="trainingLoading"
+            :placeholder="$t('m.Admin_Guide_Bind_Training_Ph')"
             style="width: 100%"
+            @focus="handleTrainingSelectFocus"
           >
             <el-option
-              v-for="tr in trainingOptions"
+              v-for="tr in mergedTrainingOptions"
               :key="tr.id"
-              :label="`#${tr.id} ${tr.title}`"
+              :label="formatTrainingLabel(tr)"
               :value="tr.id"
+              :disabled="Boolean(tr._disallowBind)"
             ></el-option>
           </el-select>
         </el-form-item>
 
-        <el-form-item label="直接绑定题号">
+        <el-form-item :label="$t('m.Admin_Guide_Bind_Problem_Ids')">
           <el-input
             v-model="nodeForm.problemIds"
-            placeholder="可选：逗号分隔公开题目展示 ID，例如 1000,1001,1002（可与题单互补）"
+            maxlength="1000"
+            :placeholder="$t('m.Admin_Guide_Bind_Problem_Ph')"
           ></el-input>
         </el-form-item>
 
         <el-row :gutter="12">
           <el-col :span="12">
-            <el-form-item label="关联算法标签">
+            <el-form-item :label="$t('m.Admin_Guide_Bind_Tags')">
               <el-select
                 v-model="nodeTagIdList"
                 multiple
                 filterable
                 collapse-tags
-                placeholder="用于全站过题折算与薄弱点提醒"
+                :placeholder="$t('m.Admin_Guide_Bind_Tags_Ph')"
                 style="width: 100%"
               >
                 <el-option
                   v-for="tag in tagOptions"
                   :key="tag.id"
-                  :label="tag.name"
+                  :label="formatTagLabel(tag)"
                   :value="tag.id"
                 ></el-option>
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="前置知识节点">
+            <el-form-item :label="$t('m.Admin_Guide_Prereq_Nodes')">
               <el-select
                 v-model="nodePrereqIdList"
                 multiple
                 filterable
                 collapse-tags
-                placeholder="可选：建议先修节点"
+                :placeholder="$t('m.Admin_Guide_Prereq_Nodes_Ph')"
                 style="width: 100%"
               >
                 <el-option
@@ -221,7 +324,7 @@
                   :key="n.id"
                   :label="n.title"
                   :value="n.id"
-                  :disabled="n.id === nodeForm.id"
+                  :disabled="isCandidatePrereqDisabled(n.id)"
                 ></el-option>
               </el-select>
             </el-form-item>
@@ -230,40 +333,40 @@
 
         <el-row :gutter="12">
           <el-col :span="12">
-            <el-form-item label="通关阈值 (%)">
+            <el-form-item :label="$t('m.Admin_Guide_Pass_Threshold')">
               <el-input-number v-model="nodeForm.passThreshold" :min="1" :max="100"></el-input-number>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="标签掌握题数">
+            <el-form-item :label="$t('m.Admin_Guide_Tag_Mastery')">
               <el-input-number v-model="nodeForm.tagMasteryTarget" :min="0" :max="100"></el-input-number>
-              <span class="muted" style="margin-left: 6px">0 表示关闭</span>
+              <span class="muted" style="margin-left: 6px">{{ $t('m.Admin_Guide_Zero_Disable') }}</span>
             </el-form-item>
           </el-col>
         </el-row>
 
-        <el-form-item label="学习要点">
+        <el-form-item :label="$t('m.Admin_Guide_Objectives')">
           <el-input
             type="textarea"
             :rows="3"
             v-model="nodeForm.objectives"
-            placeholder="每行一条学习要点"
+            :placeholder="$t('m.Admin_Guide_Objectives_Ph')"
           ></el-input>
         </el-form-item>
 
         <el-tabs v-model="activeTemplateTab" type="card">
-          <el-tab-pane label="C++ 模板" name="cpp">
-            <el-input type="textarea" :rows="4" v-model="nodeForm.templateCpp" placeholder="C++ 参考模板"></el-input>
+          <el-tab-pane :label="$t('m.Admin_Guide_Tab_Cpp')" name="cpp">
+            <el-input type="textarea" :rows="4" v-model="nodeForm.templateCpp" placeholder="C++"></el-input>
           </el-tab-pane>
-          <el-tab-pane label="Python 模板" name="python">
-            <el-input type="textarea" :rows="4" v-model="nodeForm.templatePython" placeholder="Python 3 参考模板"></el-input>
+          <el-tab-pane :label="$t('m.Admin_Guide_Tab_Python')" name="python">
+            <el-input type="textarea" :rows="4" v-model="nodeForm.templatePython" placeholder="Python 3"></el-input>
           </el-tab-pane>
-          <el-tab-pane label="Java 模板" name="java">
-            <el-input type="textarea" :rows="4" v-model="nodeForm.templateJava" placeholder="Java 参考模板"></el-input>
+          <el-tab-pane :label="$t('m.Admin_Guide_Tab_Java')" name="java">
+            <el-input type="textarea" :rows="4" v-model="nodeForm.templateJava" placeholder="Java"></el-input>
           </el-tab-pane>
         </el-tabs>
 
-        <el-form-item label="参考资料 JSON" style="margin-top: 12px">
+        <el-form-item :label="$t('m.Admin_Guide_Doc_Links')" style="margin-top: 12px">
           <el-input
             type="textarea"
             :rows="2"
@@ -273,8 +376,12 @@
         </el-form-item>
       </el-form>
       <span slot="footer">
-        <el-button size="small" @click="nodeDialogVisible = false">取消</el-button>
-        <el-button type="primary" size="small" :loading="saving" @click="saveNode">保存</el-button>
+        <el-button size="small" @click="nodeDialogVisible = false">
+          {{ $t('m.Admin_Guide_Cancel') }}
+        </el-button>
+        <el-button type="primary" size="small" :loading="saving" @click="saveNode">
+          {{ $t('m.Admin_Guide_Save') }}
+        </el-button>
       </span>
     </el-dialog>
   </div>
@@ -283,6 +390,8 @@
 <script>
 import api from '@/common/api';
 import myMessage from '@/common/message';
+import { PROBLEM_LEVEL } from '@/common/constants';
+import { mapGetters } from 'vuex';
 
 export default {
   name: 'AdminLearningGuide',
@@ -290,6 +399,7 @@ export default {
     return {
       loading: false,
       saving: false,
+      trainingLoading: false,
       stageList: [],
       trainingOptions: [],
       tagOptions: [],
@@ -303,15 +413,96 @@ export default {
     };
   },
   mounted() {
+    if (!this.isSuperAdmin && !this.isProblemAdmin) {
+      this.$router.replace('/admin/dashboard');
+      return;
+    }
     this.loadList();
     this.loadAuxOptions();
   },
   computed: {
+    ...mapGetters(['isSuperAdmin', 'isProblemAdmin', 'webLanguage']),
     allNodeOptions() {
       const list = [];
       this.stageList.forEach((item) => {
         (item.nodes || []).forEach((n) => list.push(n));
       });
+      return list;
+    },
+    allNodeIdSet() {
+      const set = new Set();
+      this.allNodeOptions.forEach((n) => set.add(n.id));
+      return set;
+    },
+    // 构建反向依赖图：若节点 X 直接或间接前置依赖当前编辑的 nodeForm.id，则禁止将 X 选为当前节点的前置，杜绝环依赖
+    dependentNodesOfCurrent() {
+      const blocked = new Set();
+      const targetId = this.nodeForm && this.nodeForm.id;
+      if (!targetId) return blocked;
+      blocked.add(targetId);
+
+      const reverseGraph = {};
+      this.allNodeOptions.forEach((n) => {
+        const prereqs = this.parseCsvIds(n.prerequisiteIds);
+        prereqs.forEach((pid) => {
+          if (!reverseGraph[pid]) reverseGraph[pid] = [];
+          reverseGraph[pid].push(n.id);
+        });
+      });
+
+      const stack = [targetId];
+      while (stack.length > 0) {
+        const cur = stack.pop();
+        (reverseGraph[cur] || []).forEach((depId) => {
+          if (!blocked.has(depId)) {
+            blocked.add(depId);
+            stack.push(depId);
+          }
+        });
+      }
+      return blocked;
+    },
+    difficultyPresets() {
+      return Object.keys(PROBLEM_LEVEL).map((k) => {
+        const item = PROBLEM_LEVEL[k];
+        const zh = item.name['zh-CN'];
+        const localName = item.name[this.webLanguage] || zh;
+        return {
+          label: zh,
+          display: `${localName} (${item.range})`,
+          color: item.color,
+        };
+      });
+    },
+    difficultyColorMap() {
+      const map = {};
+      Object.keys(PROBLEM_LEVEL).forEach((k) => {
+        const item = PROBLEM_LEVEL[k];
+        map[item.name['zh-CN']] = item.color;
+        if (item.name['en-US']) {
+          map[item.name['en-US']] = item.color;
+        }
+      });
+      return map;
+    },
+    mergedTrainingOptions() {
+      const list = (this.trainingOptions || [])
+        .filter((tr) => tr && !tr.isGroup)
+        .map((tr) => ({
+          ...tr,
+          _disallowBind: tr.auth !== 'Public' || !tr.status,
+        }));
+      const curTid = this.nodeForm && this.nodeForm.trainingId;
+      if (curTid && !list.some((tr) => tr.id === curTid)) {
+        list.unshift({
+          id: curTid,
+          title: `#${curTid}`,
+          auth: 'Public',
+          status: true,
+          _fallback: true,
+          _disallowBind: false,
+        });
+      }
       return list;
     },
   },
@@ -329,19 +520,58 @@ export default {
       );
     },
     loadAuxOptions() {
-      api.admin_getTrainingList(1, 200, '').then(
-        (res) => {
-          const data = res.data.data;
-          this.trainingOptions = data && data.records ? data.records : [];
-        },
-        () => {}
-      );
+      this.searchTrainings('');
       api.admin_getAllProblemTagList('ALL').then(
         (res) => {
           this.tagOptions = res.data.data || [];
         },
         () => {}
       );
+    },
+    searchTrainings(keyword) {
+      this.trainingLoading = true;
+      api.admin_getTrainingList(1, 200, keyword || '').then(
+        (res) => {
+          const data = res.data.data;
+          this.trainingOptions = data && data.records ? data.records : [];
+          this.trainingLoading = false;
+        },
+        () => {
+          this.trainingLoading = false;
+        }
+      );
+    },
+    handleTrainingSelectFocus() {
+      if (!this.trainingOptions || this.trainingOptions.length === 0) {
+        this.searchTrainings('');
+      }
+    },
+    formatTrainingLabel(tr) {
+      if (tr._fallback) {
+        return this.$i18n.t('m.Admin_Guide_Training_Badge', { id: tr.id });
+      }
+      let label = `#${tr.id} ${tr.title || ''}`;
+      if (tr.auth !== 'Public') {
+        label += ` ${this.$i18n.t('m.Admin_Guide_Training_Private_Suffix')}`;
+      } else if (!tr.status) {
+        label += ` ${this.$i18n.t('m.Admin_Guide_Training_Disabled_Suffix')}`;
+      }
+      return label;
+    },
+    formatTagLabel(tag) {
+      const oj = tag.oj || 'ME';
+      return `${tag.name} (${oj})`;
+    },
+    difficultyTagStyle(diffText) {
+      const color = this.difficultyColorMap[diffText] || '#606266';
+      return {
+        backgroundColor: color,
+        borderColor: color,
+        color: '#fff',
+      };
+    },
+    isCandidatePrereqDisabled(candidateId) {
+      return this.dependentNodesOfCurrent.has(candidateId);
     },
     openStageDialog(stage) {
       if (stage) {
@@ -365,7 +595,7 @@ export default {
         : api.admin_addLearningStage(this.stageForm);
       req.then(
         () => {
-          myMessage.success('保存成功');
+          myMessage.success(this.$i18n.t('m.Admin_Guide_Save_Success'));
           this.stageDialogVisible = false;
           this.saving = false;
           this.loadList();
@@ -376,21 +606,31 @@ export default {
       );
     },
     deleteStage(stage) {
-      this.$confirm(`确定删除阶段「${stage.code} · ${stage.title}」及其下属全部知识节点？`, '提示', {
-        type: 'warning',
-      }).then(() => {
-        api.admin_deleteLearningStage(stage.id).then(() => {
-          myMessage.success('已删除');
-          this.loadList();
-        });
-      }).catch(() => {});
+      this.$confirm(
+        this.$i18n.t('m.Admin_Guide_Confirm_Del_Stage', { code: stage.code, title: stage.title }),
+        this.$i18n.t('m.Admin_Guide_Confirm_Title'),
+        { type: 'warning' }
+      )
+        .then(() => {
+          api.admin_deleteLearningStage(stage.id).then(
+            () => {
+              myMessage.success(this.$i18n.t('m.Admin_Guide_Delete_Success'));
+              this.loadList();
+            },
+            () => {}
+          );
+        })
+        .catch(() => {});
     },
     openNodeDialog(stageId, node) {
       this.activeTemplateTab = 'cpp';
       if (node) {
         this.nodeForm = Object.assign({}, node);
         this.nodeTagIdList = this.parseCsvIds(node.tagIds);
-        this.nodePrereqIdList = this.parseCsvIds(node.prerequisiteIds);
+        // 自动剔除已被删除的悬空前置节点 ID
+        this.nodePrereqIdList = this.parseCsvIds(node.prerequisiteIds).filter(
+          (id) => this.allNodeIdSet.has(id) && id !== node.id
+        );
       } else {
         this.nodeForm = {
           stageId,
@@ -417,19 +657,43 @@ export default {
       }
       this.nodeDialogVisible = true;
     },
-    saveNode() {
-      if (this.nodeForm.docLinks && this.nodeForm.docLinks.trim()) {
-        try {
-          JSON.parse(this.nodeForm.docLinks);
-        } catch (e) {
-          myMessage.error('参考资料 JSON 格式有误，请检查');
-          return;
-        }
+    isSafeDocUrl(url) {
+      if (!url || typeof url !== 'string') return false;
+      const trimmed = url.trim();
+      if (!trimmed || /[\s\x00-\x1f\x7f]/.test(trimmed)) return false;
+      return /^(https?:\/\/[^/]|\/(?!\/))/i.test(trimmed);
+    },
+    validateDocLinksJson(raw) {
+      if (!raw || !raw.trim()) return true;
+      try {
+        const parsed = JSON.parse(raw.trim());
+        if (!Array.isArray(parsed)) return false;
+        return parsed.every(
+          (item) =>
+            item &&
+            typeof item === 'object' &&
+            !Array.isArray(item) &&
+            typeof item.title === 'string' &&
+            item.title.trim().length > 0 &&
+            this.isSafeDocUrl(item.url)
+        );
+      } catch (e) {
+        return false;
       }
+    },
+    saveNode() {
+      if (!this.validateDocLinksJson(this.nodeForm.docLinks)) {
+        myMessage.error(this.$i18n.t('m.Admin_Guide_Doc_Json_Invalid'));
+        return;
+      }
+      const cleanPrereqs = Array.from(new Set(this.nodePrereqIdList)).filter(
+        (id) => !this.isCandidatePrereqDisabled(id) && this.allNodeIdSet.has(id)
+      );
+      const cleanTags = Array.from(new Set(this.nodeTagIdList));
       const payload = Object.assign({}, this.nodeForm, {
         trainingId: this.nodeForm.trainingId || null,
-        tagIds: this.nodeTagIdList.join(','),
-        prerequisiteIds: this.nodePrereqIdList.join(','),
+        tagIds: cleanTags.join(','),
+        prerequisiteIds: cleanPrereqs.join(','),
       });
       this.saving = true;
       const req = payload.id
@@ -437,7 +701,7 @@ export default {
         : api.admin_addLearningNode(payload);
       req.then(
         () => {
-          myMessage.success('保存成功');
+          myMessage.success(this.$i18n.t('m.Admin_Guide_Save_Success'));
           this.nodeDialogVisible = false;
           this.saving = false;
           this.loadList();
@@ -448,21 +712,36 @@ export default {
       );
     },
     deleteNode(node) {
-      this.$confirm(`确定删除知识节点「${node.title}」？`, '提示', {
-        type: 'warning',
-      }).then(() => {
-        api.admin_deleteLearningNode(node.id).then(() => {
-          myMessage.success('已删除');
-          this.loadList();
-        });
-      }).catch(() => {});
+      this.$confirm(
+        this.$i18n.t('m.Admin_Guide_Confirm_Del_Node', { title: node.title }),
+        this.$i18n.t('m.Admin_Guide_Confirm_Title'),
+        { type: 'warning' }
+      )
+        .then(() => {
+          api.admin_deleteLearningNode(node.id).then(
+            () => {
+              myMessage.success(this.$i18n.t('m.Admin_Guide_Delete_Success'));
+              this.loadList();
+            },
+            () => {}
+          );
+        })
+        .catch(() => {});
     },
     parseCsvIds(csv) {
       if (!csv) return [];
-      return csv
-        .split(',')
-        .map((v) => Number(v.trim()))
-        .filter((v) => !Number.isNaN(v) && v > 0);
+      const res = [];
+      const seen = new Set();
+      String(csv)
+        .split(/[,，\s]+/)
+        .forEach((part) => {
+          const v = Number(part.trim());
+          if (!Number.isNaN(v) && v > 0 && !seen.has(v)) {
+            seen.add(v);
+            res.push(v);
+          }
+        });
+      return res;
     },
   },
 };

@@ -7,3 +7,9 @@
    - [hoj-multi-pass-interactive.sql](hoj-multi-pass-interactive.sql)（新增 `problem.is_multi_pass_interactive`）
 2. 无需修改 `language` 表：`MULTIPASS-C++` 定义在 `JudgeServer` 的 `language.yml` 中，仅用于编译裁判程序。
 3. 如果旧版已经评测过 Multi-Pass 题目（`problem.judge_mode='multi-pass'` 存在历史提交），升级时先停止评测与对外查询并备份数据库，再执行一次 [历史裁判反馈清理脚本](hoj-multi-pass-feedback-cleanup.sql)，最后启动新版服务；若无历史 Multi-Pass 记录，**跳过此脚本**。
+
+## 学习引导路线图（Learning Guide）增量升级说明
+
+1. 已有线上库升级学习页面与后台路线图管理功能时，**同样无需重跑 `hoj-update.sql`**，直接对 `hoj` 库执行一次独立条件幂等脚本（无存储过程，重复执行安全，不会覆盖后台已有配置）：
+   - [hoj-learning-guide.sql](hoj-learning-guide.sql)（创建 `learning_stage` / `learning_node` 表，并在两表均为空时初始化默认 4 阶段 10 节点数据）
+2. 全新部署直接导入 [hoj.sql](hoj.sql) 即可，已包含上述表结构与初始数据。

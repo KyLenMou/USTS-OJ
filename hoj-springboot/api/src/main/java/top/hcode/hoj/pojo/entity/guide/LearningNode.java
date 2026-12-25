@@ -1,7 +1,6 @@
 package top.hcode.hoj.pojo.entity.guide;
 
 import com.baomidou.mybatisplus.annotation.FieldFill;
-import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -43,7 +42,6 @@ public class LearningNode implements Serializable {
     private String estHours;
 
     @ApiModelProperty(value = "绑定的公开训练题单ID")
-    @TableField(updateStrategy = FieldStrategy.IGNORED)
     private Long trainingId;
 
     @ApiModelProperty(value = "逗号分隔的题目展示ID列表")

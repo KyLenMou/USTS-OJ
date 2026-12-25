@@ -1,7 +1,10 @@
 package top.hcode.hoj.manager.oj;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 import top.hcode.hoj.common.exception.StatusFailException;
 import top.hcode.hoj.dao.guide.LearningNodeEntityService;
@@ -22,11 +25,14 @@ import top.hcode.hoj.pojo.entity.training.Training;
 import top.hcode.hoj.pojo.entity.training.TrainingProblem;
 import top.hcode.hoj.pojo.entity.user.UserAcproblem;
 import top.hcode.hoj.pojo.vo.LearningGuideVO;
+import top.hcode.hoj.shiro.AccountProfile;
+import top.hcode.hoj.validator.TrainingValidator;
 
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class LearningGuideManagerTest {
@@ -113,7 +119,9 @@ class LearningGuideManagerTest {
         assertTrue(vo.getOnboarding().getShowOnboarding());
         assertFalse(vo.getOnboarding().getAccountDone());
         assertEquals("1001", vo.getOnboarding().getWarmupProblemId());
+        assertEquals(101L, vo.getOnboarding().getWarmupTrainingId());
         assertEquals("1001", vo.getNextAction().getProblemId());
+        assertEquals(101L, vo.getNextAction().getTrainingId());
         assertEquals(2, vo.getStages().size());
         assertEquals(4, vo.getPathTotalCount());
     }
@@ -125,7 +133,7 @@ class LearningGuideManagerTest {
                 new UserAcproblem().setUid("u1").setPid(1002L)
         ));
         when(judgeService.list(any()))
-                .thenReturn(Collections.singletonList(new Judge().setPid(2002L).setStatus(-1)))
+                .thenReturn(Collections.singletonList(new Judge().setPid(2002L).setStatus(-1).setCid(0L)))
                 .thenReturn(Collections.emptyList());
         when(problemTagService.list(any())).thenReturn(Collections.emptyList());
 
@@ -136,6 +144,7 @@ class LearningGuideManagerTest {
         assertEquals(2L, vo.getRecommendedStageId());
         assertFalse(vo.getOnboarding().getShowOnboarding());
         assertEquals("2002", vo.getNextAction().getProblemId());
+        assertNull(vo.getNextAction().getTrainingId());
         assertEquals("continue_attempted", vo.getNextAction().getReason());
         assertEquals("doing", vo.getStages().get(1).getNodes().get(0).getUserStatus());
     }
@@ -150,8 +159,8 @@ class LearningGuideManagerTest {
         when(judgeService.list(any()))
                 .thenReturn(Collections.emptyList())
                 .thenReturn(Arrays.asList(
-                        new Judge().setPid(8001L).setStatus(-1),
-                        new Judge().setPid(8001L).setStatus(1)
+                        new Judge().setPid(8001L).setStatus(-1).setCid(0L),
+                        new Judge().setPid(8001L).setStatus(1).setCid(0L)
                 ));
         when(problemTagService.list(any()))
                 .thenReturn(Arrays.asList(
@@ -175,8 +184,142 @@ class LearningGuideManagerTest {
     }
 
     @Test
-    void adminValidationRejectsInvalidInputsAndDeletesStageWithNodes() throws StatusFailException {
+    void complementaryProblemsKeepPerProblemTrainingIdAndInvalidNodeTrainingIsCleared() {
+        // node1 同时配置公开题单 #101 (含 1001, 1002) 与补充手工题号 2001；node2 绑定了已变更为私有的题单 #999
+        node1.setProblemIds("2001").setPassThreshold(100);
+        node2.setTrainingId(999L).setProblemIds("2002");
+
+        when(trainingService.list(any())).thenReturn(Collections.singletonList(
+                new Training().setId(101L).setStatus(true).setAuth("Public").setIsGroup(false)
+        ));
+        when(problemService.list(any()))
+                .thenReturn(Arrays.asList(p1001, p1002))
+                .thenReturn(Arrays.asList(p2001, p2002));
+        when(acService.list(any())).thenReturn(Arrays.asList(
+                new UserAcproblem().setUid("u3").setPid(1001L),
+                new UserAcproblem().setUid("u3").setPid(1002L)
+        ));
+        when(judgeService.list(any())).thenReturn(Collections.emptyList());
+        when(problemTagService.list(any())).thenReturn(Collections.emptyList());
+
+        LearningGuideVO vo = manager.getLearningGuide("u3", "charlie");
+        LearningGuideVO.NodeVO n1 = vo.getStages().get(0).getNodes().get(0);
+        LearningGuideVO.NodeVO n2 = vo.getStages().get(1).getNodes().get(0);
+
+        assertEquals(101L, n1.getTrainingId());
+        assertEquals(3, n1.getProblems().size());
+        assertEquals(101L, n1.getProblems().get(0).getTrainingId());
+        assertEquals(101L, n1.getProblems().get(1).getTrainingId());
+        assertNull(n1.getProblems().get(2).getTrainingId(), "补充题号不属于题单 #101，trainingId 应为空");
+
+        // 下一道推荐题目为补充题 2001，nextAction.trainingId 必须为 null，避免前端跳入 /training/101/problem/2001
+        assertEquals("2001", vo.getNextAction().getProblemId());
+        assertNull(vo.getNextAction().getTrainingId());
+
+        // node2 绑定的私有题单 #999 应在 VO 中被清除为 null
+        assertNull(n2.getTrainingId());
+    }
+
+    @Test
+    void initTrainingSubmissionRejectsNonMemberProblemWithStatusFailInsteadOfNpe() {
+        BeforeDispatchInitManager initManager = new BeforeDispatchInitManager();
+        TrainingValidator trainingValidator = mock(TrainingValidator.class);
+        ReflectionTestUtils.setField(initManager, "trainingEntityService", trainingService);
+        ReflectionTestUtils.setField(initManager, "trainingProblemEntityService", trainingProblemService);
+        ReflectionTestUtils.setField(initManager, "trainingValidator", trainingValidator);
+
+        when(trainingService.getById(101L)).thenReturn(
+                new Training().setId(101L).setStatus(true).setAuth("Public")
+        );
+        when(trainingProblemService.getOne(any(), eq(false))).thenReturn(null);
+
+        assertThrows(StatusFailException.class, () ->
+                initManager.initTrainingSubmission(101L, "9999", new AccountProfile(), new Judge())
+        );
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void contestAndGroupSubmissionsAreIsolatedToPreventOiVerdictLeak() {
+        when(acService.list(any())).thenReturn(Collections.emptyList());
+        // 模拟封榜 OI 比赛提交 (cid = 500) 与团队提交 (gid = 300)
+        when(judgeService.list(any()))
+                .thenReturn(Arrays.asList(
+                        new Judge().setPid(1001L).setStatus(-1).setCid(500L),
+                        new Judge().setPid(1002L).setStatus(-1).setCid(0L).setGid(300L),
+                        new Judge().setPid(2001L).setStatus(-4).setCid(0L) // Cancelled 不应计为尝试
+                ))
+                .thenReturn(Arrays.asList(
+                        new Judge().setPid(8001L).setStatus(-1).setCid(500L),
+                        new Judge().setPid(8001L).setStatus(1).setCid(500L)
+                ));
+        when(problemTagService.list(any())).thenReturn(Collections.singletonList(
+                new ProblemTag().setPid(8001L).setTid(20L)
+        ));
+
+        LearningGuideVO vo = manager.getLearningGuide("u4", "contestant");
+        LearningGuideVO.NodeVO n1 = vo.getStages().get(0).getNodes().get(0);
+        LearningGuideVO.NodeVO n2 = vo.getStages().get(1).getNodes().get(0);
+
+        assertEquals("todo", n1.getProblems().get(0).getUserStatus());
+        assertEquals("todo", n1.getProblems().get(1).getUserStatus());
+        assertEquals("todo", n2.getProblems().get(0).getUserStatus());
+        assertFalse(n2.getWeakHint(), "比赛封榜期间的失败提交不得触发学习页薄弱点提醒");
+
+        ArgumentCaptor<QueryWrapper> captor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(judgeService, times(2)).list(captor.capture());
+        for (QueryWrapper qw : captor.getAllValues()) {
+            String sqlSegment = qw.getSqlSegment().toLowerCase(Locale.ROOT);
+            assertTrue(sqlSegment.contains("cid"), "judge 查询必须包含 cid = 0 条件");
+            assertTrue(sqlSegment.contains("gid is null"), "judge 查询必须包含 gid IS NULL 条件");
+        }
+    }
+
+    @Test
+    void multiTagSingleFailedSubmissionIsNotDoubleCountedForWeakHint() {
+        // node2 同时关联标签 10 与 20（且含重复 ID），题目 8001 同时带有标签 10 和 20，用户仅 WA 1 次
+        node2.setTagIds("10, 20, 10");
+        when(acService.list(any())).thenReturn(Collections.emptyList());
+        when(judgeService.list(any()))
+                .thenReturn(Collections.emptyList())
+                .thenReturn(Collections.singletonList(
+                        new Judge().setPid(8001L).setStatus(-1).setCid(0L)
+                ));
+        when(problemTagService.list(any()))
+                .thenReturn(Collections.emptyList())
+                .thenReturn(Arrays.asList(
+                        new ProblemTag().setPid(8001L).setTid(10L),
+                        new ProblemTag().setPid(8001L).setTid(20L)
+                ));
+
+        LearningGuideVO vo = manager.getLearningGuide("u5", "dave");
+        LearningGuideVO.NodeVO n2 = vo.getStages().get(1).getNodes().get(0);
+        assertFalse(n2.getWeakHint(), "单次失败提交在多标签题目上不应被重复累加误报薄弱点");
+    }
+
+    @Test
+    void disabledStageNodesAreFilteredAndEmptyFirstStageDoesNotDeadlockRecommendation() {
+        LearningStage emptyStage0 = new LearningStage()
+                .setId(10L).setCode("Stage 0").setTitle("空置热身阶段").setTargetLevel("starter").setSortOrder(0).setStatus(true);
+        // 阶段 99 已隐藏，但其下属节点 hiddenStageNode 仍处于 status=true
+        LearningNode hiddenStageNode = new LearningNode()
+                .setId(99L).setStageId(99L).setTitle("隐藏阶段子节点").setProblemIds("2001").setStatus(true);
+
+        when(stageService.list(any())).thenReturn(Arrays.asList(emptyStage0, stage1, stage2));
+        when(nodeService.list(any())).thenReturn(Arrays.asList(node1, node2, hiddenStageNode));
+
+        LearningGuideVO vo = manager.getLearningGuide(null, null);
+        assertEquals(2, vo.getTotalNodeCount(), "隐藏阶段下的子节点不应被计入路线图");
+        assertEquals(1L, vo.getRecommendedStageId(), "空阶段不应阻塞推荐阶段推进至第一个非空阶段");
+        assertEquals("1001", vo.getNextAction().getProblemId());
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void adminValidationRejectsInvalidInputsUnsafeUrlsCyclesAndCleansUpDanglingPrerequisites() throws StatusFailException {
         assertThrows(StatusFailException.class, () -> adminManager.addStage(new LearningStage().setCode("")));
+        assertThrows(StatusFailException.class, () -> adminManager.addStage(
+                new LearningStage().setCode("S1").setTitle("阶段").setTargetLevel("invalid_level")));
 
         when(stageService.getById(99L)).thenReturn(null);
         assertThrows(StatusFailException.class, () -> adminManager.addNode(new LearningNode().setStageId(99L).setTitle("X")));
@@ -185,9 +328,45 @@ class LearningGuideManagerTest {
         assertThrows(StatusFailException.class, () -> adminManager.addNode(
                 new LearningNode().setStageId(1L).setTitle("X").setPassThreshold(120)));
 
+        // 拒绝绑定私有题单与团队题单
+        when(trainingService.getById(201L)).thenReturn(new Training().setId(201L).setAuth("Private").setStatus(true).setIsGroup(false));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X").setTrainingId(201L)));
+
+        when(trainingService.getById(202L)).thenReturn(new Training().setId(202L).setAuth("Public").setStatus(true).setIsGroup(true));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X").setTrainingId(202L)));
+
+        // 拒绝非数组 docLinks 以及 javascript: / 协议相对 // 恶意链接
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X").setDocLinks("{\"title\":\"bad\"}")));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X")
+                        .setDocLinks("[{\"title\":\"XSS\",\"url\":\"javascript:alert(1)\"}]")));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X")
+                        .setDocLinks("[{\"title\":\"OpenRedirect\",\"url\":\"//evil.example.com\"}]")));
+
+        // 允许合法 https 与站内单斜杠相对路径
+        String cleanJson = AdminLearningGuideManager.validateAndNormalizeDocLinks(
+                "[{\"title\":\"OI Wiki\",\"tag\":\"百科\",\"url\":\"https://oi-wiki.org/basic/binary/\"},{\"title\":\"站内帖子\",\"url\":\"/discussion-detail/1\"}]");
+        assertTrue(cleanJson.contains("https://oi-wiki.org/basic/binary/"));
+
+        // 拦截前置节点自依赖与环依赖 (node2 依赖 node1，若将 node1 更新为依赖 node2 则成环)
+        node2.setPrerequisiteIds("11");
+        when(nodeService.getById(11L)).thenReturn(node1);
+        when(nodeService.list(any())).thenReturn(Arrays.asList(node1, node2));
+        assertThrows(StatusFailException.class, () -> adminManager.updateNode(
+                new LearningNode().setId(11L).setStageId(1L).setTitle("基础 I/O").setPrerequisiteIds("11")));
+        assertThrows(StatusFailException.class, () -> adminManager.updateNode(
+                new LearningNode().setId(11L).setStageId(1L).setTitle("基础 I/O").setPrerequisiteIds("12")));
+
+        // 删除阶段 1 时一并删除其下节点 11，并自动清理节点 12 上的悬空前置引用 "11"
         when(stageService.removeById(1L)).thenReturn(true);
+        when(nodeService.update(any(UpdateWrapper.class))).thenReturn(true);
         adminManager.deleteStage(1L);
         verify(nodeService, times(1)).remove(any());
         verify(stageService, times(1)).removeById(1L);
+        verify(nodeService, times(1)).update(any(UpdateWrapper.class));
     }
 }

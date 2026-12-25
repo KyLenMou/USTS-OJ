@@ -47,6 +47,7 @@ public class LearningGuideVO implements Serializable {
         private Boolean startedNodeDone;
         private String warmupProblemId;
         private String warmupProblemTitle;
+        private Long warmupTrainingId;
     }
 
     @Data
@@ -60,6 +61,7 @@ public class LearningGuideVO implements Serializable {
         private String nodeTitle;
         private String problemId;
         private String problemTitle;
+        private Long trainingId;
         /** continue_attempted | next_problem | open_node | all_done */
         private String reason;
     }
@@ -123,6 +125,7 @@ public class LearningGuideVO implements Serializable {
         private String problemId;
         private String title;
         private Integer difficulty;
+        private Long trainingId;
         /** ac | attempted | todo */
         private String userStatus;
     }

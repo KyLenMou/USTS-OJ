@@ -24,6 +24,7 @@ const rootState = {
     openGroupDiscussion: true,
     openContestComment: true
   },
+  websiteConfigLoaded: false,
   registerTimeOut: 60,
   resetTimeOut: 90,
   language:storage.get('Web_Language') || 'zh-CN',
@@ -41,6 +42,9 @@ const rootGetters = {
   },
   'websiteConfig' (state) {
     return state.websiteConfig
+  },
+  'websiteConfigLoaded' (state) {
+    return state.websiteConfigLoaded
   },
   'webLanguage'(state){
     return state.language
@@ -85,6 +89,10 @@ const rootMutations = {
   },
   changeWebsiteConfig(state, payload) {
     state.websiteConfig = payload.websiteConfig
+    state.websiteConfigLoaded = true
+  },
+  markWebsiteConfigLoaded(state) {
+    state.websiteConfigLoaded = true
   },
   changeWebLanguage (state, {language}) {
     if (language) {
@@ -117,11 +125,16 @@ const rootActions = {
     }
   },
   getWebsiteConfig ({commit}) {
-    api.getWebsiteConfig().then(res => {
-      commit('changeWebsiteConfig', {
-        websiteConfig: res.data.data
-      })
-    })
+    api.getWebsiteConfig().then(
+      res => {
+        commit('changeWebsiteConfig', {
+          websiteConfig: res.data.data
+        })
+      },
+      () => {
+        commit('markWebsiteConfigLoaded')
+      }
+    )
   },
 }
 
