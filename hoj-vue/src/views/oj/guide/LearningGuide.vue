@@ -1,342 +1,159 @@
 <template>
   <div class="guide-page" v-loading="loading">
-    <!-- 1. 单卡聚焦 Hero -->
-    <el-card class="guide-card hero-card" shadow="never">
-      <div class="hero-layout">
-        <div class="hero-main">
-          <div class="hero-meta">
+    <!-- 1. 顶部精简 Hero：只展示当前技能树进度 + 下一步要攻克的精准技能 -->
+    <el-card class="guide-card hero-card" shadow="never" :body-style="{ padding: 0 }">
+      <div class="hero-bar">
+        <div class="hero-left">
+          <div class="hero-meta-row">
             <el-tag size="mini" effect="light">
-              {{ websiteConfig.shortName || 'OJ' }} {{ $t('m.Guide_Tag_Suffix') }}
+              {{ websiteConfig.shortName || 'USTS-OJ' }} {{ $t('m.Guide_Skill_Tree_Tag') }}
             </el-tag>
-            <span v-if="guide.authenticated" class="muted-text">
-              {{ $t('m.Guide_Total_AC', { count: guide.totalAcCount }) }}
-            </span>
-          </div>
-          <h1 class="hero-heading">{{ heroTitle }}</h1>
-          <p class="hero-sub">{{ heroSubtitle }}</p>
-          <div class="slim-progress-wrap" v-if="guide.pathTotalCount > 0 || guide.totalNodeCount > 0">
-            <div class="slim-progress-track">
-              <div
-                class="slim-progress-fill"
-                :class="{ 'is-done': overallPct >= 75 }"
-                :style="{ width: overallPct + '%' }"
-              ></div>
-            </div>
-            <span class="muted-text nowrap">
-              <template v-if="guide.pathTotalCount > 0">
+            <span class="muted-text">
+              <template v-if="guide.authenticated">
                 {{
-                  $t('m.Guide_Path_Problem_Progress', {
-                    solved: guide.pathSolvedCount,
-                    total: guide.pathTotalCount,
-                    pct: overallPct,
+                  $t('m.Guide_Skill_Hero_Stats', {
+                    done: guide.doneNodeCount,
+                    total: guide.totalNodeCount,
+                    ac: guide.totalAcCount,
                   })
                 }}
               </template>
               <template v-else>
-                {{
-                  $t('m.Guide_Path_Node_Progress', {
-                    done: guide.doneNodeCount,
-                    total: guide.totalNodeCount,
-                    pct: overallPct,
-                  })
-                }}
+                {{ $t('m.Guide_Skill_Hero_Guest_Stats', { total: guide.totalNodeCount }) }}
               </template>
+            </span>
+          </div>
+          <h1 class="hero-title">{{ heroTitle }}</h1>
+          <p class="hero-sub">
+            <template v-if="heroRecommendedProblem">
+              {{
+                $t('m.Guide_Skill_Hero_Sub_Problem', {
+                  pid: heroRecommendedProblem.problemId,
+                  title: heroRecommendedProblem.title,
+                })
+              }}
+            </template>
+            <template v-else-if="guide.authenticated">
+              {{ $t('m.Guide_Skill_Hero_Sub_Node') }}
+            </template>
+            <template v-else>
+              {{ $t('m.Guide_Skill_Hero_Sub_Guest') }}
+            </template>
+          </p>
+          <div class="hero-progress-row" v-if="guide.totalNodeCount > 0">
+            <div class="slim-track">
+              <div
+                class="slim-fill"
+                :class="{ 'is-done': litPct >= 75 }"
+                :style="{ width: litPct + '%' }"
+              ></div>
+            </div>
+            <span class="muted-text nowrap">
+              {{ $t('m.Guide_Skill_Progress_Pct', { pct: litPct }) }}
             </span>
           </div>
         </div>
 
-        <div class="hero-actions">
-          <div class="hero-prefs">
-            <el-select
-              v-model="selectedGoal"
-              size="mini"
-              style="width: 142px"
-              @change="handleGoalChange"
-            >
-              <el-option :label="$t('m.Guide_Goal_Starter')" value="starter"></el-option>
-              <el-option :label="$t('m.Guide_Goal_Algo')" value="algo"></el-option>
-              <el-option :label="$t('m.Guide_Goal_Contest')" value="contest"></el-option>
-            </el-select>
+        <div class="hero-right">
+          <div class="hero-cta-row">
             <el-select
               v-model="selectedLang"
               size="mini"
-              style="width: 112px"
+              style="width: 110px"
               @change="handleLangChange"
             >
               <el-option :label="$t('m.Guide_Lang_Cpp')" value="cpp"></el-option>
               <el-option :label="$t('m.Guide_Lang_Python')" value="python"></el-option>
               <el-option :label="$t('m.Guide_Lang_Java')" value="java"></el-option>
             </el-select>
-          </div>
-
-          <el-button
-            type="primary"
-            size="medium"
-            @click="handleHeroPrimaryAction"
-          >
-            {{ heroPrimaryBtnText }}
-          </el-button>
-          <a
-            v-if="guide.nextAction && guide.nextAction.nodeId"
-            class="hero-locate-link"
-            @click="locateNode(guide.nextAction.nodeId)"
-          >
-            {{ $t('m.Guide_Locate_Node') }}
-          </a>
-        </div>
-      </div>
-    </el-card>
-
-    <!-- 2. 单行 4 步新手起航条（按真实过题进度自动隐藏） -->
-    <el-card
-      v-if="shouldShowOnboarding"
-      class="guide-card onboard-card"
-      shadow="never"
-    >
-      <div class="stepper-row">
-        <div
-          v-for="(step, idx) in onboardingSteps"
-          :key="step.key"
-          class="stepper-item"
-          :class="{
-            'is-done': step.done,
-            'is-current': idx === currentOnboardingIdx
-          }"
-        >
-          <span class="stepper-num">{{ step.done ? '✓' : idx + 1 }}</span>
-          <span class="stepper-label">{{ step.label }}</span>
-          <span v-if="idx < onboardingSteps.length - 1" class="stepper-line"></span>
-        </div>
-      </div>
-
-      <div class="onboard-focus-bar" v-if="currentOnboardingStep">
-        <div class="onboard-focus-text">
-          <el-tag size="mini" style="margin-right: 8px">
-            {{ $t('m.Guide_Step_Badge', { step: currentOnboardingIdx + 1 }) }}
-          </el-tag>
-          <span>{{ currentOnboardingStep.tip }}</span>
-        </div>
-        <el-button
-          type="primary"
-          size="small"
-          @click="handleOnboardingAction(currentOnboardingStep.key)"
-        >
-          {{ currentOnboardingStep.btn }}
-        </el-button>
-      </div>
-    </el-card>
-
-    <!-- 3. 阶梯式学习路线图（默认单阶段聚焦，降低视觉压力） -->
-    <el-card class="guide-card" shadow="never" :body-style="{ padding: 0 }">
-      <div class="section-header">
-        <h2 class="section-title">
-          <span class="accent-bar"></span>
-          {{ $t('m.Guide_Roadmap_Title') }}
-        </h2>
-        <div class="section-header-right">
-          <span class="muted-text">
-            {{ $t('m.Guide_Roadmap_Summary', { done: guide.doneNodeCount, total: guide.totalNodeCount }) }}
-          </span>
-          <el-button
-            v-if="guide.stages.length > 1"
-            type="text"
-            size="mini"
-            @click="showAllStages = !showAllStages"
-          >
-            {{ showAllStages ? $t('m.Guide_View_Single_Stage') : $t('m.Guide_View_All_Stages') }}
-          </el-button>
-        </div>
-      </div>
-
-      <div v-if="guide.stages.length === 0" class="empty-wrap">
-        <el-empty :description="$t('m.Guide_Empty_Roadmap')"></el-empty>
-      </div>
-
-      <template v-else>
-        <!-- 阶段切换条 -->
-        <div
-          v-if="!showAllStages"
-          class="stage-tabs"
-          :style="{ gridTemplateColumns: `repeat(${Math.min(guide.stages.length, 4)}, minmax(0, 1fr))` }"
-        >
-          <div
-            v-for="stage in guide.stages"
-            :key="stage.id"
-            class="stage-tab"
-            :class="{ 'is-active': stage.id === activeStageId }"
-            @click="selectStage(stage.id)"
-          >
-            <div class="stage-tab-top">
-              <span>{{ stage.code }}</span>
-              <span :style="{ color: stage.allDone ? '#19be6b' : '#909399' }">
-                {{ stage.allDone ? $t('m.Guide_Stage_Cleared') : formatStageProgress(stage) }}
-              </span>
-            </div>
-            <div class="stage-tab-name">{{ stage.title }}</div>
-          </div>
-        </div>
-
-        <!-- 节点卡片网格 -->
-        <div class="card-pad">
-          <div
-            v-for="(stage, sIdx) in visibleStages"
-            :key="stage.id"
-            :class="{ 'stage-block-gap': sIdx > 0 }"
-          >
-            <div class="stage-caption">
-              <strong v-if="showAllStages" class="stage-caption-title">
-                {{ stage.code }} · {{ stage.title }}
-              </strong>
-              <span class="muted-text">{{ stage.subtitle }}</span>
-            </div>
-
-            <div v-if="!stage.nodes || stage.nodes.length === 0" class="muted-text" style="padding: 8px 0">
-              {{ $t('m.Guide_Empty_Stage_Nodes') }}
-            </div>
-
-            <div v-else class="nodes-grid">
-              <div
-                v-for="node in stage.nodes"
-                :key="node.id"
-                :ref="'nodeCard_' + node.id"
-                class="clean-node-card"
-                :class="{ 'is-highlighted': highlightedNodeId === node.id }"
-                @click="openNodeDrawer(node)"
-              >
-                <div>
-                  <div class="node-card-top">
-                    <h3 class="clean-node-title">{{ node.title }}</h3>
-                    <div class="node-badges">
-                      <el-tag
-                        v-if="node.weakHint"
-                        size="mini"
-                        type="warning"
-                        effect="light"
-                      >
-                        {{ $t('m.Guide_Badge_Weak') }}
-                      </el-tag>
-                      <el-tag
-                        v-if="node.masteredByTags"
-                        size="mini"
-                        type="success"
-                        effect="plain"
-                      >
-                        {{ $t('m.Guide_Badge_Tag_Mastered') }}
-                      </el-tag>
-                      <el-tag
-                        size="mini"
-                        :type="nodeStatusTagType(node.userStatus)"
-                        effect="light"
-                      >
-                        {{ nodeStatusText(node.userStatus) }}
-                      </el-tag>
-                    </div>
-                  </div>
-                  <p class="clean-node-brief">{{ node.brief || $t('m.Guide_Node_Default_Brief') }}</p>
-                </div>
-
-                <div class="node-progress-row">
-                  <div class="slim-progress-track">
-                    <div
-                      class="slim-progress-fill"
-                      :class="{ 'is-done': node.userStatus === 'done' }"
-                      :style="{ width: (node.progress || 0) + '%' }"
-                    ></div>
-                  </div>
-                  <span class="node-count-text">
-                    <template v-if="node.totalCount > 0">
-                      {{ $t('m.Guide_Node_Problem_Count', { ac: node.acCount, total: node.totalCount }) }}
-                    </template>
-                    <template v-else-if="node.tagMasteryTarget > 0">
-                      {{ $t('m.Guide_Node_Tag_Count', { ac: node.tagAcCount, target: node.tagMasteryTarget }) }}
-                    </template>
-                    <template v-else>
-                      {{ $t('m.Guide_Node_Unbound') }}
-                    </template>
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </template>
-    </el-card>
-
-    <!-- 4. 常用帮助与速查（默认折叠，按需展开） -->
-    <el-card class="guide-card" shadow="never" :body-style="{ padding: 0 }" ref="toolboxCard">
-      <div class="section-header">
-        <h2 class="section-title">
-          <span class="accent-bar"></span>
-          {{ $t('m.Guide_Toolbox_Title') }}
-        </h2>
-        <span class="muted-text">{{ $t('m.Guide_Toolbox_Hint') }}</span>
-      </div>
-      <div class="card-pad">
-        <div class="tool-tiles">
-          <div
-            v-for="tile in toolTiles"
-            :key="tile.key"
-            class="tool-tile"
-            :class="{ 'is-open': openToolKey === tile.key }"
-            @click="toggleTool(tile.key)"
-          >
-            <div>
-              <div class="tool-tile-title">{{ tile.title }}</div>
-              <div class="tool-tile-sub">{{ tile.sub }}</div>
-            </div>
-            <i :class="openToolKey === tile.key ? 'el-icon-arrow-up' : 'el-icon-arrow-down'" class="tool-arrow"></i>
-          </div>
-        </div>
-
-        <!-- 展开区：评测排错 -->
-        <div v-if="openToolKey === 'judge'" class="tool-panel">
-          <div class="status-pills">
-            <span
-              v-for="item in judgeStatuses"
-              :key="item.code"
-              class="el-tag el-tag--small status-pill-item"
-              :class="selectedJudgeCode === item.code ? item.cls : 'el-tag--info'"
-              @click="selectedJudgeCode = item.code"
-            >
-              {{ item.code }}
-            </span>
-          </div>
-          <div class="judge-detail-box" v-if="activeJudgeInfo">
-            <div class="judge-detail-head">
-              <span class="el-tag el-tag--small" :class="activeJudgeInfo.cls">
-                {{ activeJudgeInfo.code }} · {{ activeJudgeInfo.name }}
-              </span>
-              <strong>{{ isEnglish ? activeJudgeInfo.meaningEn : activeJudgeInfo.meaning }}</strong>
-            </div>
-            <div class="judge-detail-tip">
-              {{ $t('m.Guide_Judge_Tip_Prefix') }}{{ isEnglish ? activeJudgeInfo.tipEn : activeJudgeInfo.tip }}
-            </div>
-          </div>
-        </div>
-
-        <!-- 展开区：多组 I/O 模板 -->
-        <div v-else-if="openToolKey === 'io'" class="tool-panel">
-          <div class="io-toolbar">
-            <div>
-              <el-button
-                v-for="(item, key) in ioTemplates"
-                :key="key"
-                size="mini"
-                :type="selectedIoScenario === key ? 'primary' : ''"
-                @click="selectedIoScenario = key"
-              >
-                {{ $t(item.labelKey) }}
-              </el-button>
-            </div>
-            <el-button size="mini" icon="el-icon-document-copy" @click="copyText(currentIoCode)">
-              {{ $t('m.Guide_Copy_Lang_Template', { lang: langDisplayName }) }}
+            <el-button type="primary" size="small" @click="handleHeroPrimaryAction">
+              {{ heroPrimaryBtnText }}
             </el-button>
           </div>
-          <pre class="code-box"><code>{{ currentIoCode }}</code></pre>
+          <span class="muted-text">{{ $t('m.Guide_Skill_Hero_Hover_Hint') }}</span>
         </div>
+      </div>
+    </el-card>
 
-        <!-- 展开区：ACM 与 OI 赛制 -->
-        <div v-else-if="openToolKey === 'rules'" class="tool-panel rules-grid">
+    <!-- 2. 轻量常用速查工具（置于技能树之上，默认折叠不占高度） -->
+    <el-card class="guide-card" shadow="never" :body-style="{ padding: 0 }">
+      <div class="tool-row">
+        <span class="tool-row-title">{{ $t('m.Guide_Quick_Tools_Title') }}</span>
+        <div class="tool-btn-group">
+          <el-button
+            size="small"
+            :type="openToolKey === 'judge' ? 'primary' : ''"
+            @click="toggleTool('judge')"
+          >
+            {{ $t('m.Guide_Quick_Tool_Judge') }}
+          </el-button>
+          <el-button
+            size="small"
+            :type="openToolKey === 'io' ? 'primary' : ''"
+            @click="toggleTool('io')"
+          >
+            {{ $t('m.Guide_Quick_Tool_Io') }}
+          </el-button>
+          <el-button
+            size="small"
+            :type="openToolKey === 'rules' ? 'primary' : ''"
+            @click="toggleTool('rules')"
+          >
+            {{ $t('m.Guide_Quick_Tool_Rules') }}
+          </el-button>
+        </div>
+      </div>
+
+      <!-- 展开区：评测排错速查 -->
+      <div v-if="openToolKey === 'judge'" class="tool-drawer-box">
+        <div class="status-pills">
+          <span
+            v-for="item in judgeStatuses"
+            :key="item.code"
+            class="el-tag el-tag--small status-pill-item"
+            :class="selectedJudgeCode === item.code ? item.cls : 'el-tag--info'"
+            @click="selectedJudgeCode = item.code"
+          >
+            {{ item.code }}
+          </span>
+        </div>
+        <div v-if="activeJudgeInfo" class="judge-detail-box">
+          <div class="judge-detail-head">
+            <span class="el-tag el-tag--small" :class="activeJudgeInfo.cls">
+              {{ activeJudgeInfo.code }} · {{ activeJudgeInfo.name }}
+            </span>
+            <strong>{{ isEnglish ? activeJudgeInfo.meaningEn : activeJudgeInfo.meaning }}</strong>
+          </div>
+          <div class="judge-detail-tip">
+            {{ $t('m.Guide_Judge_Tip_Prefix') }}{{ isEnglish ? activeJudgeInfo.tipEn : activeJudgeInfo.tip }}
+          </div>
+        </div>
+      </div>
+
+      <!-- 展开区：C++ / Python / Java 输入输出模板 -->
+      <div v-else-if="openToolKey === 'io'" class="tool-drawer-box">
+        <div class="io-toolbar">
+          <div class="io-btn-group">
+            <el-button
+              v-for="(item, key) in ioTemplates"
+              :key="key"
+              size="mini"
+              :type="selectedIoScenario === key ? 'primary' : ''"
+              @click="selectedIoScenario = key"
+            >
+              {{ $t(item.labelKey) }}
+            </el-button>
+          </div>
+          <el-button size="mini" icon="el-icon-document-copy" @click="copyText(currentIoCode)">
+            {{ $t('m.Guide_Copy_Lang_Template', { lang: langDisplayName }) }}
+          </el-button>
+        </div>
+        <pre class="code-pre"><code>{{ currentIoCode }}</code></pre>
+      </div>
+
+      <!-- 展开区：ACM / OI 赛制规则 -->
+      <div v-else-if="openToolKey === 'rules'" class="tool-drawer-box">
+        <div class="rules-grid">
           <div class="rule-card rule-acm">
             <div class="rule-title">{{ $t('m.Guide_Rule_Acm_Title') }}</div>
             <p class="rule-body">{{ $t('m.Guide_Rule_Acm_Body') }}</p>
@@ -349,98 +166,277 @@
       </div>
     </el-card>
 
-    <!-- 5. 精简延伸区（近期赛事 + 联动开关的讨论区精选） -->
-    <div class="two-col" :class="{ 'is-single': !showPublicDiscussion }">
-      <el-card class="guide-card" shadow="never" :body-style="{ padding: 0 }">
-        <div class="section-header">
-          <h2 class="section-title">
-            <span class="accent-bar"></span>
-            {{ $t('m.Guide_Recent_Contests') }}
-          </h2>
-          <a class="more-link" @click="$router.push('/contest')">{{ $t('m.Guide_All_Contests') }}</a>
-        </div>
-        <div class="list-pad">
-          <div v-if="recentContests.length === 0" class="muted-text" style="padding: 12px 0">
-            {{ $t('m.Guide_No_Recent_Contests') }}
-          </div>
-          <div
-            v-for="contest in recentContests"
-            :key="contest.id"
-            class="clean-list-row"
-            @click="goContest(contest.id)"
+    <!-- 3. 核心：自上而下交互式算法技能树（DAG 拓扑图） -->
+    <el-card class="guide-card" shadow="never" :body-style="{ padding: 0 }">
+      <div class="tree-header">
+        <div class="branch-pills">
+          <button
+            type="button"
+            class="branch-pill"
+            :class="{ 'is-active': activeBranch === 'all' }"
+            @click="selectBranch('all')"
           >
-            <div class="min-w-0">
-              <div class="clean-row-title">{{ contest.title }}</div>
-              <div class="clean-row-meta">
-                {{ contest.startTime | localtime('MM-DD HH:mm') }}
-                <span v-if="contest.count != null">
-                  {{ $t('m.Guide_Contest_Participants', { count: contest.count }) }}
-                </span>
-              </div>
-            </div>
-            <div class="row-tags">
-              <el-tag size="mini" :type="contest.type === 0 ? '' : 'warning'" effect="light">
-                {{ contest.type === 0 ? 'ACM' : 'OI' }}
-              </el-tag>
-              <el-tag size="mini" :type="contest.status === 0 ? 'success' : 'info'" effect="light">
-                {{ contest.status === 0 ? $t('m.Guide_Contest_Running') : $t('m.Guide_Contest_Scheduled') }}
-              </el-tag>
-            </div>
-          </div>
+            {{ $t('m.Guide_Skill_All_Branches', { count: guide.totalNodeCount }) }}
+          </button>
+          <button
+            v-for="stage in guide.stages"
+            :key="stage.id"
+            type="button"
+            class="branch-pill"
+            :class="{ 'is-active': activeBranch === String(stage.id) }"
+            @click="selectBranch(String(stage.id))"
+          >
+            {{ stage.title }}
+          </button>
         </div>
-      </el-card>
 
-      <el-card
-        v-if="showPublicDiscussion"
-        class="guide-card"
-        shadow="never"
-        :body-style="{ padding: 0 }"
-      >
-        <div class="section-header">
-          <h2 class="section-title">
-            <span class="accent-bar"></span>
-            {{ $t('m.Guide_Featured_Discussions') }}
-          </h2>
-          <a class="more-link" @click="$router.push('/discussion')">{{ $t('m.Guide_Enter_Discussions') }}</a>
-        </div>
-        <div class="list-pad">
-          <div v-if="recentDiscussions.length === 0" class="muted-text" style="padding: 12px 0">
-            {{ $t('m.Guide_No_Discussions') }}
-          </div>
-          <div
-            v-for="item in recentDiscussions"
-            :key="item.id"
-            class="clean-list-row"
-            @click="goDiscussion(item.id)"
+        <div class="tree-legend">
+          <span class="legend-item">
+            <span class="legend-dot" style="background: #19be6b"></span>
+            {{ $t('m.Guide_Skill_Legend_Done') }}
+          </span>
+          <span class="legend-item">
+            <span class="legend-dot" style="background: #409eff"></span>
+            {{ $t('m.Guide_Skill_Legend_Active') }}
+          </span>
+          <span class="legend-item">
+            <span class="legend-dot" style="background: #d3dae6"></span>
+            {{ $t('m.Guide_Skill_Legend_Locked') }}
+          </span>
+          <span class="legend-item">
+            <span class="legend-dot" style="background: #e6a23c"></span>
+            {{ $t('m.Guide_Skill_Legend_Weak') }}
+          </span>
+          <el-button
+            v-if="recommendedNode"
+            size="mini"
+            @click="focusRecommended"
           >
-            <div class="discussion-title-wrap">
-              <el-tag v-if="item.topPriority" size="mini" type="danger" effect="light">
-                {{ $t('m.Guide_Top_Tag') }}
-              </el-tag>
-              <span class="clean-row-title ellipsis">{{ item.title }}</span>
-            </div>
-            <span class="muted-text nowrap">
-              {{ $t('m.Guide_Reply_Count', { count: item.commentNum || 0 }) }}
+            {{ $t('m.Guide_Skill_Focus_Rec') }}
+          </el-button>
+        </div>
+      </div>
+
+      <div v-if="guide.stages.length === 0 || treeLayout.positionedNodes.length === 0" class="empty-wrap">
+        <el-empty :description="$t('m.Guide_Empty_Roadmap')"></el-empty>
+      </div>
+
+      <div v-else class="tree-viewport" ref="treeViewport">
+        <div
+          class="tree-canvas"
+          :style="{
+            width: treeLayout.canvasWidth + 'px',
+            height: treeLayout.canvasHeight + 'px',
+          }"
+        >
+          <!-- 顶部基础根基区柔光标签 -->
+          <div v-if="treeLayout.hasRootStage && treeLayout.rootStage" class="tier-root-tag">
+            {{ treeLayout.rootStage.title }}
+          </div>
+
+          <!-- 纵向分支柔和泳道底衬（底部自然淡出） -->
+          <div
+            v-for="bg in treeLayout.laneBackdrops"
+            :key="'bg-' + bg.stageId"
+            class="lane-backdrop"
+            :class="{ 'is-branch-focus': activeBranch === bg.stageKey }"
+            :style="{
+              left: bg.left + 'px',
+              top: bg.top + 'px',
+              height: bg.height + 'px',
+              opacity: activeBranch !== 'all' && activeBranch !== bg.stageKey ? 0.35 : 1,
+            }"
+          ></div>
+
+          <!-- SVG 依赖连线 + 底部虚线延伸与尾迹 -->
+          <svg
+            class="tree-svg"
+            :viewBox="`0 0 ${treeLayout.canvasWidth} ${treeLayout.canvasHeight}`"
+          >
+            <defs>
+              <marker id="arrow-done" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#19be6b" />
+              </marker>
+              <marker id="arrow-unlocked" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#409eff" />
+              </marker>
+              <marker id="arrow-locked" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#c8d0dc" />
+              </marker>
+              <linearGradient id="ray-grad-done" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#19be6b" stop-opacity="0.92" />
+                <stop offset="100%" stop-color="#19be6b" stop-opacity="0.35" />
+              </linearGradient>
+              <linearGradient id="ray-grad-active" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#409eff" stop-opacity="0.82" />
+                <stop offset="100%" stop-color="#409eff" stop-opacity="0.28" />
+              </linearGradient>
+              <linearGradient id="ray-grad-muted" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#b8c4d4" stop-opacity="0.82" />
+                <stop offset="100%" stop-color="#9cb7d4" stop-opacity="0.35" />
+              </linearGradient>
+              <linearGradient id="ray-fan-done" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#19be6b" stop-opacity="0.45" />
+                <stop offset="100%" stop-color="#19be6b" stop-opacity="0.12" />
+              </linearGradient>
+              <linearGradient id="ray-fan-blue" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#a0b8d0" stop-opacity="0.5" />
+                <stop offset="100%" stop-color="#8cc5ff" stop-opacity="0.14" />
+              </linearGradient>
+              <linearGradient id="tail-grad-done" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#19be6b" stop-opacity="0.52" />
+                <stop offset="100%" stop-color="#19be6b" stop-opacity="0" />
+              </linearGradient>
+              <linearGradient id="tail-grad-blue" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#9db5ce" stop-opacity="0.58" />
+                <stop offset="100%" stop-color="#9db5ce" stop-opacity="0" />
+              </linearGradient>
+            </defs>
+
+            <path
+              v-for="edge in treeLayout.edges"
+              :key="edge.key"
+              :d="edge.d"
+              :marker-end="isPrereqEdge(edge) ? 'url(#arrow-unlocked)' : edge.baseMarker"
+              class="tree-edge"
+              :class="[
+                edge.statusClass,
+                {
+                  'is-branch-dim': !isEdgeInBranch(edge),
+                  'is-hover-edge': isDirectHoverEdge(edge),
+                  'is-prereq-edge': isPrereqEdge(edge),
+                },
+              ]"
+            />
+
+            <path
+              v-for="ray in treeLayout.horizonRays"
+              :key="ray.key"
+              :d="ray.d"
+              :stroke="ray.stroke"
+              class="horizon-ray"
+              :class="[
+                ray.kind,
+                {
+                  'is-ray-lit': ray.isLit,
+                  'is-ray-hover': hoveredId != null && hoveredId === ray.parentId,
+                  'is-branch-dim': activeBranch !== 'all' && activeBranch !== ray.stageKey,
+                },
+              ]"
+            />
+          </svg>
+
+          <!-- 纵向分支列头标签 -->
+          <div
+            v-for="lane in treeLayout.laneLabels"
+            :key="'lane-' + lane.stageId"
+            class="lane-label"
+            :class="{ 'is-branch-focus': activeBranch === lane.stageKey }"
+            :style="{
+              top: lane.top + 'px',
+              left: lane.left + 'px',
+              opacity: activeBranch !== 'all' && activeBranch !== lane.stageKey ? 0.25 : 1,
+            }"
+          >
+            {{ lane.text }}
+          </div>
+
+          <!-- 技能节点卡片 -->
+          <div
+            v-for="node in treeLayout.positionedNodes"
+            :key="node.id"
+            :ref="'skillNode_' + node.id"
+            class="skill-node"
+            :class="[
+              'state-' + node.visualStatus,
+              {
+                'is-side-node': node.isSide,
+                'is-recommended': isRecommendedNode(node),
+                'is-branch-dim': !branchRelatedIds.has(node.id),
+                'is-self-hover': hoveredId === node.id,
+                'is-prereq-highlight': isPrereqHighlighted(node.id),
+              },
+            ]"
+            :style="{
+              left: node.x + 'px',
+              top: node.y + 'px',
+              width: node.w + 'px',
+              height: node.h + 'px',
+            }"
+            @mouseenter="setHover(node.id)"
+            @mouseleave="setHover(null)"
+            @click="openNodeDrawer(node)"
+          >
+            <span v-if="node.weakHint" class="node-float-badge badge-weak">
+              {{ $t('m.Guide_Badge_Weak') }}
             </span>
+            <span v-else-if="isRecommendedNode(node)" class="node-float-badge badge-rec">
+              {{ $t('m.Guide_Skill_Badge_Rec') }}
+            </span>
+
+            <div class="node-top">
+              <div class="node-name">{{ node.title }}</div>
+              <span class="node-status-icon" :class="'icon-' + node.visualStatus">
+                <template v-if="node.visualStatus === 'done'">✓</template>
+                <template v-else-if="node.visualStatus === 'doing'">●</template>
+                <template v-else-if="node.visualStatus === 'unlocked'">→</template>
+                <template v-else>🔒</template>
+              </span>
+            </div>
+
+            <div v-if="node.isSide && node.brief" class="node-sub">
+              {{ node.brief }}
+            </div>
+
+            <div class="node-bottom">
+              <div class="node-mini-bar">
+                <div class="node-mini-fill" :style="{ width: (node.progress || 0) + '%' }"></div>
+              </div>
+              <span class="node-meta-num">{{ formatNodeCounter(node) }}</span>
+            </div>
+          </div>
+
+          <!-- 底部虚线钩边延伸节点（无底部标语条） -->
+          <div
+            v-for="fr in treeLayout.frontierNodes"
+            :key="fr.id"
+            class="frontier-node"
+            :class="{
+              'is-parent-done': fr.parentDone,
+              'is-branch-dim': activeBranch !== 'all' && activeBranch !== fr.stageKey,
+            }"
+            :style="{
+              left: fr.x + 'px',
+              top: fr.y + 'px',
+              width: fr.w + 'px',
+              height: fr.h + 'px',
+            }"
+            @mouseenter="setHover(fr.parentId)"
+            @mouseleave="setHover(null)"
+            @click="openFrontierDrawer(fr)"
+          >
+            <div class="frontier-top">
+              <div class="frontier-primary">{{ fr.primaryLabel }}</div>
+              <span class="frontier-more-icon">…</span>
+            </div>
+            <div class="frontier-secondary">{{ fr.secondaryLabel }}</div>
           </div>
         </div>
-      </el-card>
-    </div>
+      </div>
+    </el-card>
 
-    <!-- 节点详情抽屉 -->
+    <!-- 4. 节点详情 / 进阶延伸抽屉 -->
     <el-drawer
       :visible.sync="drawerVisible"
       :size="drawerSize"
       :with-header="false"
       append-to-body
     >
-      <div class="drawer-shell" v-if="activeNode">
+      <!-- A. 技能节点详情抽屉 -->
+      <div class="drawer-shell" v-if="drawerMode === 'node' && activeNode">
         <div class="drawer-header">
           <div>
             <div class="drawer-meta">
-              <el-tag v-if="activeNode.trainingId" size="mini">
-                {{ $t('m.Guide_Training_Tag', { id: activeNode.trainingId }) }}
-              </el-tag>
               <el-tag
                 size="mini"
                 effect="dark"
@@ -448,35 +444,50 @@
               >
                 {{ formatNodeDifficulty(activeNode.difficulty) }}
               </el-tag>
+              <el-tag
+                size="mini"
+                :type="visualStatusTagType(activeNode.visualStatus)"
+                effect="light"
+              >
+                {{ visualStatusText(activeNode.visualStatus) }}
+              </el-tag>
+              <el-tag
+                v-if="activeNode.masteredByTags"
+                size="mini"
+                type="success"
+                effect="plain"
+              >
+                {{ $t('m.Guide_Badge_Tag_Mastered') }}
+              </el-tag>
+              <el-tag v-if="activeNode.trainingId" size="mini" type="info" effect="plain">
+                {{ $t('m.Guide_Training_Tag', { id: activeNode.trainingId }) }}
+              </el-tag>
               <span v-if="activeNode.estHours" class="muted-text">{{ activeNode.estHours }}</span>
             </div>
             <h3 class="drawer-title">{{ activeNode.title }}</h3>
           </div>
-          <el-button icon="el-icon-close" circle size="mini" @click="drawerVisible = false"></el-button>
+          <el-button icon="el-icon-close" circle size="mini" @click="closeDrawer"></el-button>
         </div>
 
         <div class="drawer-body">
-          <!-- 进度概览 -->
-          <div class="drawer-progress-box">
-            <div class="drawer-progress-top">
-              <span>{{ $t('m.Guide_Drawer_Progress_Label') }}</span>
-              <strong :style="{ color: activeNode.userStatus === 'done' ? '#19be6b' : '#409eff' }">
-                <template v-if="activeNode.totalCount > 0">
-                  {{ activeNode.acCount }} / {{ activeNode.totalCount }} AC ({{ activeNode.progress }}%)
-                </template>
-                <template v-else>
-                  {{ activeNode.progress }}%
-                </template>
-              </strong>
+          <!-- 上下游依赖与点亮条件 -->
+          <div class="chain-box">
+            <div class="chain-progress-top">
+              <strong class="chain-summary-text">{{ activeNodeMasterySummary }}</strong>
+              <span class="chain-pct">{{ activeNode.progress || 0 }}%</span>
             </div>
-            <div class="slim-progress-track">
+            <div class="slim-track">
               <div
-                class="slim-progress-fill"
-                :class="{ 'is-done': activeNode.userStatus === 'done' }"
+                class="slim-fill"
+                :class="{ 'is-done': activeNode.visualStatus === 'done' }"
                 :style="{ width: (activeNode.progress || 0) + '%' }"
               ></div>
             </div>
-            <div v-if="activeNode.tagMasteryTarget > 0" class="muted-text" style="margin-top: 8px">
+
+            <div
+              v-if="hasBoundTags(activeNode) && activeNode.tagMasteryTarget > 0 && activeNode.totalCount > 0"
+              class="muted-text"
+            >
               {{
                 $t('m.Guide_Drawer_Tag_Mastery', {
                   ac: activeNode.tagAcCount || 0,
@@ -484,99 +495,168 @@
                 })
               }}
             </div>
-            <div v-if="activeNodePrerequisites.length > 0" class="prereq-row">
+
+            <div class="chain-line">
               <span class="muted-text">{{ $t('m.Guide_Drawer_Prereq') }}</span>
-              <a
+              <span v-if="activeNodePrerequisites.length === 0" class="root-prereq-ok">
+                {{ $t('m.Guide_Skill_Chain_No_Prereq') }}
+              </span>
+              <span
                 v-for="pre in activeNodePrerequisites"
                 :key="pre.id"
-                class="prereq-link"
+                class="chain-chip"
+                :class="{ 'is-done': pre.visualStatus === 'done' }"
                 @click="openNodeDrawer(pre)"
               >
-                {{ pre.title }}
-              </a>
+                {{ pre.visualStatus === 'done' ? '✓ ' : '○ ' }}{{ pre.title }}
+              </span>
+            </div>
+
+            <div class="chain-line">
+              <span class="muted-text">{{ $t('m.Guide_Skill_Chain_Next') }}</span>
+              <template v-if="activeNodeChildren.length > 0">
+                <span
+                  v-for="child in activeNodeChildren"
+                  :key="child.id"
+                  class="chain-chip"
+                  :class="{ 'is-done': child.visualStatus === 'done' }"
+                  @click="openNodeDrawer(child)"
+                >
+                  → {{ child.title }}
+                </span>
+              </template>
+              <template v-else-if="activeNodeFrontier">
+                <span
+                  class="chain-chip is-frontier-chip"
+                  @click="openFrontierDrawer(activeNodeFrontier)"
+                >
+                  → {{ activeNodeFrontier.shortTopics }}
+                </span>
+              </template>
+              <template v-else>
+                <span class="muted-text">{{ $t('m.Guide_Skill_Chain_Next_Leaf') }}</span>
+              </template>
+            </div>
+          </div>
+
+          <!-- 推荐练习题单（同步真实 AC / 尝试状态） -->
+          <div>
+            <div class="drawer-block-head">
+              <span class="drawer-block-title">{{ $t('m.Guide_Drawer_Problems') }}</span>
+              <span class="muted-text">{{ $t('m.Guide_Drawer_Problems_Sync') }}</span>
+            </div>
+
+            <div v-if="activeNode.problems && activeNode.problems.length > 0" class="tier-group">
+              <div
+                v-for="prob in activeNode.problems"
+                :key="prob.id"
+                class="prob-row"
+              >
+                <div class="prob-left" @click="goProblem(prob.problemId, prob.trainingId)">
+                  <el-tag
+                    v-if="prob.userStatus === 'ac'"
+                    size="mini"
+                    type="success"
+                    effect="dark"
+                    class="prob-status-tag"
+                  >
+                    AC
+                  </el-tag>
+                  <el-tag
+                    v-else-if="prob.userStatus === 'attempted'"
+                    size="mini"
+                    type="warning"
+                    effect="light"
+                    class="prob-status-tag"
+                  >
+                    {{ $t('m.Guide_Status_Attempted') }}
+                  </el-tag>
+                  <span v-else class="prob-status-dot">○</span>
+
+                  <span class="prob-pid">{{ prob.problemId }}</span>
+                  <span
+                    class="prob-title"
+                    :class="{ 'is-ac': prob.userStatus === 'ac' }"
+                    :title="prob.title"
+                  >
+                    {{ prob.title }}
+                  </span>
+                </div>
+
+                <div class="prob-right">
+                  <el-tag
+                    v-if="getProblemLevel(prob.difficulty)"
+                    size="mini"
+                    effect="dark"
+                    :style="{
+                      backgroundColor: getProblemLevel(prob.difficulty).color,
+                      borderColor: getProblemLevel(prob.difficulty).color,
+                      color: '#fff',
+                    }"
+                  >
+                    {{ getProblemLevelName(prob.difficulty) }}
+                  </el-tag>
+                  <el-button
+                    type="text"
+                    size="mini"
+                    @click="goProblem(prob.problemId, prob.trainingId)"
+                  >
+                    {{ $t('m.Guide_Action_Solve') }}
+                  </el-button>
+                </div>
+              </div>
+            </div>
+            <div v-else class="empty-problem-tip">
+              {{ $t('m.Guide_No_Node_Problems') }}
             </div>
           </div>
 
           <!-- 学习要点 -->
-          <div v-if="activeNode.objectives && activeNode.objectives.length > 0">
+          <div v-if="activeNodeParsedObjectives.learningPoints.length > 0">
             <div class="drawer-block-title">{{ $t('m.Guide_Drawer_Objectives') }}</div>
             <ul class="objectives-list">
-              <li v-for="(obj, i) in activeNode.objectives" :key="i">{{ obj }}</li>
+              <li v-for="(obj, i) in activeNodeParsedObjectives.learningPoints" :key="i">{{ obj }}</li>
             </ul>
           </div>
 
-          <!-- 必做题目列表 -->
-          <div>
-            <div class="drawer-block-head">
-              <span class="drawer-block-title" style="margin-bottom: 0">{{ $t('m.Guide_Drawer_Problems') }}</span>
-              <span class="muted-text">{{ $t('m.Guide_Drawer_Problems_Sync') }}</span>
-            </div>
-            <el-table
-              v-if="activeNode.problems && activeNode.problems.length > 0"
-              :data="activeNode.problems"
-              size="small"
-              border
-              style="width: 100%; margin-top: 8px"
-            >
-              <el-table-column :label="$t('m.Guide_Col_Status')" width="76" align="center">
-                <template slot-scope="{ row }">
-                  <el-tag v-if="row.userStatus === 'ac'" size="mini" type="success" effect="dark">AC</el-tag>
-                  <el-tag v-else-if="row.userStatus === 'attempted'" size="mini" type="warning" effect="plain">
-                    {{ $t('m.Guide_Status_Attempted') }}
-                  </el-tag>
-                  <span v-else class="muted-text">—</span>
-                </template>
-              </el-table-column>
-              <el-table-column prop="problemId" :label="$t('m.Guide_Col_Problem_Id')" width="84"></el-table-column>
-              <el-table-column prop="title" :label="$t('m.Guide_Col_Problem_Title')" show-overflow-tooltip>
-                <template slot-scope="{ row }">
-                  <a @click="goProblem(row.problemId, row.trainingId)">{{ row.title }}</a>
-                </template>
-              </el-table-column>
-              <el-table-column :label="$t('m.Guide_Col_Difficulty')" width="78" align="center">
-                <template slot-scope="{ row }">
-                  <el-tag
-                    v-if="getProblemLevel(row.difficulty)"
-                    size="mini"
-                    effect="dark"
-                    :style="{
-                      backgroundColor: getProblemLevel(row.difficulty).color,
-                      borderColor: getProblemLevel(row.difficulty).color,
-                      color: '#fff',
-                    }"
-                  >
-                    {{ getProblemLevelName(row.difficulty) }}
-                  </el-tag>
-                  <span v-else class="muted-text">—</span>
-                </template>
-              </el-table-column>
-              <el-table-column :label="$t('m.Guide_Col_Action')" width="66" align="center">
-                <template slot-scope="{ row }">
-                  <el-button type="text" size="mini" @click="goProblem(row.problemId, row.trainingId)">
-                    {{ $t('m.Guide_Action_Solve') }}
-                  </el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-            <div v-else class="muted-text" style="margin-top: 8px">
-              {{ $t('m.Guide_No_Node_Problems') }}
+          <!-- 常见避坑提醒 -->
+          <div v-if="activeNodeParsedObjectives.pitfalls.length > 0" class="pitfall-box">
+            <div v-for="(tip, idx) in activeNodeParsedObjectives.pitfalls" :key="idx">
+              <strong class="pitfall-label">{{ $t('m.Guide_Skill_Pitfall_Label') }}</strong>{{ tip }}
             </div>
           </div>
 
           <!-- 核心参考模板 -->
           <div v-if="activeNodeTemplate">
             <div class="drawer-block-head">
-              <span class="drawer-block-title" style="margin-bottom: 0">
+              <span class="drawer-block-title">
                 {{ $t('m.Guide_Drawer_Template', { lang: langDisplayName }) }}
               </span>
-              <el-button type="text" size="mini" icon="el-icon-document-copy" @click="copyText(activeNodeTemplate)">
-                {{ $t('m.Guide_Copy_Code') }}
-              </el-button>
+              <div class="template-actions">
+                <el-button-group>
+                  <el-button
+                    v-for="lang in ['cpp', 'python', 'java']"
+                    :key="lang"
+                    size="mini"
+                    :type="selectedLang === lang ? 'primary' : ''"
+                    @click="setLang(lang)"
+                  >
+                    {{ lang === 'cpp' ? 'C++' : lang === 'python' ? 'Python' : 'Java' }}
+                  </el-button>
+                </el-button-group>
+                <el-button
+                  size="mini"
+                  icon="el-icon-document-copy"
+                  @click="copyText(activeNodeTemplate)"
+                >
+                  {{ $t('m.Guide_Copy_Code') }}
+                </el-button>
+              </div>
             </div>
-            <pre class="code-box" style="margin-top: 8px"><code>{{ activeNodeTemplate }}</code></pre>
+            <pre class="code-pre" style="margin-top: 8px"><code>{{ activeNodeTemplate }}</code></pre>
           </div>
 
-          <!-- 配套资料 -->
+          <!-- 配套参考资料 -->
           <div v-if="activeNodeDocs.length > 0">
             <div class="drawer-block-title">{{ $t('m.Guide_Drawer_Docs') }}</div>
             <div class="doc-links-wrap">
@@ -596,14 +676,83 @@
         </div>
 
         <div class="drawer-footer">
-          <el-button size="small" @click="drawerVisible = false">{{ $t('m.Guide_Close') }}</el-button>
+          <el-button size="small" @click="closeDrawer">
+            {{ $t('m.Guide_Skill_Return_Tree') }}
+          </el-button>
           <el-button
             v-if="activeNode.trainingId"
             type="primary"
             size="small"
             @click="goTraining(activeNode.trainingId)"
           >
-            {{ $t('m.Guide_Enter_Full_Training', { id: activeNode.trainingId }) }}
+            {{ $t('m.Guide_Skill_Go_Training', { id: activeNode.trainingId }) }}
+          </el-button>
+        </div>
+      </div>
+
+      <!-- B. 底部进阶延伸抽屉 -->
+      <div class="drawer-shell" v-else-if="drawerMode === 'frontier' && activeFrontier">
+        <div class="drawer-header">
+          <div>
+            <div class="drawer-meta">
+              <el-tag size="mini" effect="light">{{ $t('m.Guide_Frontier_Tag') }}</el-tag>
+              <el-tag size="mini" type="info" effect="plain">{{ $t('m.Guide_Frontier_Free_Tag') }}</el-tag>
+            </div>
+            <h3 class="drawer-title">{{ activeFrontier.title }}</h3>
+          </div>
+          <el-button icon="el-icon-close" circle size="mini" @click="closeDrawer"></el-button>
+        </div>
+
+        <div class="drawer-body">
+          <div class="chain-box frontier-lead-box">
+            <div class="frontier-lead-text">{{ activeFrontier.lead }}</div>
+            <div v-if="activeFrontierParentNode" class="chain-line">
+              <span class="muted-text">{{ $t('m.Guide_Frontier_Parent_Label') }}</span>
+              <span
+                class="chain-chip"
+                :class="{ 'is-done': activeFrontierParentNode.visualStatus === 'done' }"
+                @click="openNodeDrawer(activeFrontierParentNode)"
+              >
+                {{ activeFrontierParentNode.visualStatus === 'done' ? '✓ ' : '○ ' }}{{ activeFrontierParentNode.title }}
+              </span>
+              <span class="muted-text">
+                {{
+                  activeFrontierParentNode.visualStatus === 'done'
+                    ? $t('m.Guide_Frontier_Parent_Done')
+                    : $t('m.Guide_Frontier_Parent_Todo')
+                }}
+              </span>
+            </div>
+          </div>
+
+          <div class="frontier-dir-list">
+            <div class="drawer-block-title">{{ $t('m.Guide_Frontier_Directions_Title') }}</div>
+            <div
+              v-for="(dir, idx) in activeFrontier.directions"
+              :key="idx"
+              class="frontier-dir-card"
+            >
+              <span class="frontier-dir-num">{{ idx + 1 }}</span>
+              <div>
+                <div class="frontier-dir-name">{{ dir.name }}</div>
+                <div class="frontier-dir-desc">{{ dir.desc }}</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="frontier-how-box">
+            <strong class="frontier-how-title">{{ $t('m.Guide_Frontier_How_Title') }}</strong>
+            <div>{{ $t('m.Guide_Frontier_How_Step1', { tag: activeFrontier.problemTag }) }}</div>
+            <div>{{ $t('m.Guide_Frontier_How_Step2') }}</div>
+          </div>
+        </div>
+
+        <div class="drawer-footer">
+          <el-button size="small" @click="closeDrawer">
+            {{ $t('m.Guide_Skill_Return_Tree') }}
+          </el-button>
+          <el-button type="primary" size="small" @click="goProblemBank">
+            {{ $t('m.Guide_Frontier_Go_Problems', { tag: activeFrontier.problemTag }) }}
           </el-button>
         </div>
       </div>
@@ -616,9 +765,13 @@ import api from '@/common/api';
 import myMessage from '@/common/message';
 import { PROBLEM_LEVEL } from '@/common/constants';
 import { mapGetters, mapState } from 'vuex';
+import {
+  buildSkillTreeLayout,
+  computeAncestorPrereqs,
+  computeBranchRelatedIds,
+  parseObjectivesAndPitfalls,
+} from './skillTreeConfig';
 
-const JUDGE_READ_STORAGE_KEY = 'USTS_OJ_GUIDE_JUDGE_READ';
-const NODE_OPENED_STORAGE_KEY = 'USTS_OJ_GUIDE_NODE_OPENED';
 const GUIDE_LANG_STORAGE_KEY = 'USTS_OJ_GUIDE_LANG';
 
 export default {
@@ -636,33 +789,20 @@ export default {
         doneNodeCount: 0,
         totalNodeCount: 0,
         recommendedStageId: null,
-        onboarding: {
-          showOnboarding: true,
-          accountDone: false,
-          firstAcDone: false,
-          startedNodeDone: false,
-          warmupProblemId: null,
-          warmupProblemTitle: null,
-          warmupTrainingId: null,
-        },
+        onboarding: null,
         nextAction: null,
         stages: [],
       },
-      selectedGoal: 'starter',
       selectedLang: localStorage.getItem(GUIDE_LANG_STORAGE_KEY) || 'cpp',
-      judgeReadDone: localStorage.getItem(JUDGE_READ_STORAGE_KEY) === '1',
-      nodeOpenedDone: localStorage.getItem(NODE_OPENED_STORAGE_KEY) === '1',
-      activeStageId: null,
-      showAllStages: false,
-      highlightedNodeId: null,
-      drawerVisible: false,
-      activeNode: null,
+      activeBranch: 'all',
+      hoveredId: null,
       openToolKey: null,
       selectedJudgeCode: 'WA',
       selectedIoScenario: 'single',
-      recentContests: [],
-      recentDiscussions: [],
-      discussionsFetched: false,
+      drawerVisible: false,
+      drawerMode: 'node',
+      activeNodeId: null,
+      activeFrontierParentId: null,
       judgeStatuses: [
         {
           code: 'AC',
@@ -670,8 +810,8 @@ export default {
           cls: 'status-green',
           meaning: '程序通过全部测试点。',
           meaningEn: 'Your solution passed all test cases.',
-          tip: '系统已自动同步本题 AC 进度。',
-          tipEn: 'Your AC progress is automatically synced to the roadmap.',
+          tip: '系统已自动同步本题 AC 进度到技能树。',
+          tipEn: 'Your AC progress is automatically synced to the skill tree.',
         },
         {
           code: 'WA',
@@ -731,19 +871,19 @@ export default {
       ioTemplates: {
         single: {
           labelKey: 'm.Guide_Io_Single',
-          cpp: '#include <bits/stdc++.h>\nusing namespace std;\nlong long a, b;\nint main()\n{\n    cin >> a >> b;\n    cout << a << \' \' << b << \'\\n\';\n    return 0;\n}',
+          cpp: "#include <bits/stdc++.h>\nusing namespace std;\nlong long a, b;\nint main()\n{\n    cin >> a >> b;\n    cout << a << ' ' << b << '\\n';\n    return 0;\n}",
           python: 'a, b = map(int, input().split())\nprint(a, b)',
           java: 'import java.util.*;\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        System.out.println(sc.nextLong() + " " + sc.nextLong());\n    }\n}',
         },
         multiT: {
           labelKey: 'm.Guide_Io_MultiT',
-          cpp: '#include <bits/stdc++.h>\nusing namespace std;\nlong long a, b;\nint main()\n{\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    int T;\n    cin >> T;\n    while (T--)\n    {\n        cin >> a >> b;\n        cout << a << \' \' << b << \'\\n\';\n    }\n    return 0;\n}',
+          cpp: "#include <bits/stdc++.h>\nusing namespace std;\nlong long a, b;\nint main()\n{\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    int T;\n    cin >> T;\n    while (T--)\n    {\n        cin >> a >> b;\n        cout << a << ' ' << b << '\\n';\n    }\n    return 0;\n}",
           python: 'import sys\ninput = sys.stdin.readline\nfor _ in range(int(input())):\n    a, b = map(int, input().split())\n    print(a, b)',
           java: 'import java.util.*;\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        int T = sc.nextInt();\n        while (T-- > 0) {\n            System.out.println(sc.nextLong() + " " + sc.nextLong());\n        }\n    }\n}',
         },
         eof: {
           labelKey: 'm.Guide_Io_Eof',
-          cpp: '#include <bits/stdc++.h>\nusing namespace std;\nlong long a, b;\nint main()\n{\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    while (cin >> a >> b)\n    {\n        cout << a << \' \' << b << \'\\n\';\n    }\n    return 0;\n}',
+          cpp: "#include <bits/stdc++.h>\nusing namespace std;\nlong long a, b;\nint main()\n{\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    while (cin >> a >> b)\n    {\n        cout << a << ' ' << b << '\\n';\n    }\n    return 0;\n}",
           python: 'import sys\nfor line in sys.stdin:\n    if not line.strip():\n        continue\n    a, b = map(int, line.split())\n    print(a, b)',
           java: 'import java.util.*;\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        while (sc.hasNextLong()) {\n            System.out.println(sc.nextLong() + " " + sc.nextLong());\n        }\n    }\n}',
         },
@@ -752,45 +892,117 @@ export default {
   },
   mounted() {
     window.addEventListener('resize', this.handleWindowResize);
-    this.initData();
+    this.fetchLearningGuide();
   },
   beforeDestroy() {
     window.removeEventListener('resize', this.handleWindowResize);
   },
   computed: {
-    ...mapState(['websiteConfig', 'websiteConfigLoaded']),
+    ...mapState(['websiteConfig']),
     ...mapGetters(['isAuthenticated', 'webLanguage']),
     isEnglish() {
       return this.webLanguage === 'en-US';
     },
-    showPublicDiscussion() {
-      return Boolean(
-        this.websiteConfigLoaded &&
-          this.websiteConfig &&
-          this.websiteConfig.openPublicDiscussion
+    drawerSize() {
+      return this.viewportWidth < 768 ? '100%' : '600px';
+    },
+    treeLayout() {
+      return buildSkillTreeLayout(this.guide.stages, this.isEnglish);
+    },
+    branchRelatedIds() {
+      return computeBranchRelatedIds(
+        this.activeBranch,
+        this.treeLayout.positionedNodes,
+        this.treeLayout.nodeById
       );
     },
-    drawerSize() {
-      return this.viewportWidth < 768 ? '100%' : '580px';
+    hoveredNode() {
+      return this.hoveredId != null ? this.treeLayout.nodeById[this.hoveredId] || null : null;
     },
-    toolTiles() {
-      return [
-        {
-          key: 'judge',
-          title: this.$i18n.t('m.Guide_Tool_Judge_Title'),
-          sub: this.$i18n.t('m.Guide_Tool_Judge_Sub'),
-        },
-        {
-          key: 'io',
-          title: this.$i18n.t('m.Guide_Tool_Io_Title'),
-          sub: this.$i18n.t('m.Guide_Tool_Io_Sub'),
-        },
-        {
-          key: 'rules',
-          title: this.$i18n.t('m.Guide_Tool_Rules_Title'),
-          sub: this.$i18n.t('m.Guide_Tool_Rules_Sub'),
-        },
-      ];
+    hoveredLocked() {
+      return Boolean(this.hoveredNode && this.hoveredNode.visualStatus === 'locked');
+    },
+    prereqTrace() {
+      return computeAncestorPrereqs(this.hoveredId, this.treeLayout.nodeById);
+    },
+    litPct() {
+      if (!this.guide.totalNodeCount) return 0;
+      return Math.round((this.guide.doneNodeCount / this.guide.totalNodeCount) * 100);
+    },
+    recommendedNode() {
+      const next = this.guide.nextAction;
+      if (next && next.nodeId && this.treeLayout.nodeById[next.nodeId]) {
+        return this.treeLayout.nodeById[next.nodeId];
+      }
+      if (next && next.reason === 'all_done') {
+        return null;
+      }
+      return (
+        this.treeLayout.positionedNodes.find((n) => n.visualStatus === 'doing') ||
+        this.treeLayout.positionedNodes.find((n) => n.visualStatus === 'unlocked') ||
+        this.treeLayout.positionedNodes[0] ||
+        null
+      );
+    },
+    heroRecommendedProblem() {
+      const next = this.guide.nextAction;
+      if (next && next.problemId) {
+        return {
+          problemId: next.problemId,
+          title: next.problemTitle || '',
+          trainingId: next.trainingId,
+        };
+      }
+      if (this.recommendedNode && this.recommendedNode.problems && this.recommendedNode.problems.length > 0) {
+        const picked =
+          this.recommendedNode.problems.find((p) => p.userStatus === 'attempted') ||
+          this.recommendedNode.problems.find((p) => p.userStatus !== 'ac') ||
+          this.recommendedNode.problems[0];
+        return picked
+          ? { problemId: picked.problemId, title: picked.title, trainingId: picked.trainingId }
+          : null;
+      }
+      return null;
+    },
+    heroTitle() {
+      if (!this.guide.authenticated) {
+        if (this.recommendedNode) {
+          return this.$i18n.t('m.Guide_Skill_Hero_Start_Title', {
+            title: this.recommendedNode.title,
+          });
+        }
+        return this.$i18n.t('m.Guide_Skill_Hero_Guest_Title');
+      }
+      if (this.guide.nextAction && this.guide.nextAction.reason === 'all_done') {
+        return this.$i18n.t('m.Guide_Skill_Hero_All_Done');
+      }
+      if (this.guide.doneNodeCount === 0 && this.recommendedNode) {
+        return this.$i18n.t('m.Guide_Skill_Hero_Start_Title', {
+          title: this.recommendedNode.title,
+        });
+      }
+      if (this.recommendedNode) {
+        const rem = this.getRemainingCount(this.recommendedNode);
+        if (rem > 0) {
+          return this.$i18n.t('m.Guide_Skill_Hero_Next_With_Rem', {
+            title: this.recommendedNode.title,
+            rem,
+          });
+        }
+        return this.$i18n.t('m.Guide_Skill_Hero_Next_Title', {
+          title: this.recommendedNode.title,
+        });
+      }
+      return this.$i18n.t('m.Guide_Skill_Hero_Guest_Title');
+    },
+    heroPrimaryBtnText() {
+      if (!this.guide.authenticated) {
+        return this.$i18n.t('m.Guide_Btn_Login_Sync');
+      }
+      if (this.recommendedNode) {
+        return this.$i18n.t('m.Guide_Skill_Hero_Cta', { title: this.recommendedNode.title });
+      }
+      return this.$i18n.t('m.Guide_Btn_Go_Problem_Bank');
     },
     difficultyMetaMap() {
       const map = {};
@@ -803,135 +1015,6 @@ export default {
       });
       return map;
     },
-    overallPct() {
-      if (this.guide.pathTotalCount > 0) {
-        return Math.round((this.guide.pathSolvedCount / this.guide.pathTotalCount) * 100);
-      }
-      if (this.guide.totalNodeCount > 0) {
-        return Math.round((this.guide.doneNodeCount / this.guide.totalNodeCount) * 100);
-      }
-      return 0;
-    },
-    allNodesMap() {
-      const map = {};
-      (this.guide.stages || []).forEach((st) => {
-        (st.nodes || []).forEach((n) => {
-          map[n.id] = n;
-        });
-      });
-      return map;
-    },
-    visibleStages() {
-      if (this.showAllStages) {
-        return this.guide.stages || [];
-      }
-      const found = (this.guide.stages || []).find((s) => s.id === this.activeStageId);
-      return found ? [found] : (this.guide.stages || []).slice(0, 1);
-    },
-    heroTitle() {
-      if (!this.guide.authenticated) {
-        return this.$i18n.t('m.Guide_Hero_Guest_Title');
-      }
-      const next = this.guide.nextAction;
-      if (this.guide.totalAcCount === 0) {
-        return this.$i18n.t('m.Guide_Hero_Zero_AC_Title', { user: this.guide.username });
-      }
-      if (next && next.reason === 'all_done') {
-        return this.$i18n.t('m.Guide_Hero_All_Done_Title', { user: this.guide.username });
-      }
-      if (next && next.stageCode) {
-        return this.$i18n.t('m.Guide_Hero_Stage_Title', {
-          user: this.guide.username,
-          code: next.stageCode,
-          title: next.stageTitle,
-        });
-      }
-      return this.$i18n.t('m.Guide_Hero_Welcome_Title', { user: this.guide.username });
-    },
-    heroSubtitle() {
-      if (!this.guide.authenticated) {
-        return this.$i18n.t('m.Guide_Hero_Guest_Sub');
-      }
-      const next = this.guide.nextAction;
-      if (next && next.problemId) {
-        const key =
-          next.reason === 'continue_attempted'
-            ? 'm.Guide_Hero_Continue_Attempted'
-            : 'm.Guide_Hero_Next_Problem';
-        return this.$i18n.t(key, {
-          pid: next.problemId,
-          title: next.problemTitle,
-          node: next.nodeTitle,
-        });
-      }
-      if (next && next.nodeTitle) {
-        return this.$i18n.t('m.Guide_Hero_Open_Node_Sub', { node: next.nodeTitle });
-      }
-      return this.$i18n.t('m.Guide_Hero_Default_Sub');
-    },
-    heroPrimaryBtnText() {
-      if (!this.guide.authenticated) {
-        return this.$i18n.t('m.Guide_Btn_Login_Sync');
-      }
-      const next = this.guide.nextAction;
-      if (next && next.problemId) {
-        return next.reason === 'continue_attempted'
-          ? this.$i18n.t('m.Guide_Btn_Continue_Problem', { pid: next.problemId })
-          : this.$i18n.t('m.Guide_Btn_Next_Problem', { pid: next.problemId });
-      }
-      if (next && next.nodeTitle) {
-        return this.$i18n.t('m.Guide_Btn_Enter_Node', { node: next.nodeTitle });
-      }
-      return this.$i18n.t('m.Guide_Btn_Go_Problem_Bank');
-    },
-    onboardingSteps() {
-      const ob = this.guide.onboarding || {};
-      const warmupLabel = ob.warmupProblemId
-        ? this.$i18n.t('m.Guide_Onboard_Warmup_Problem', { pid: ob.warmupProblemId })
-        : this.$i18n.t('m.Guide_Onboard_Warmup_Any');
-      return [
-        {
-          key: 'account',
-          label: this.$i18n.t('m.Guide_Onboard_Account_Label'),
-          tip: this.$i18n.t('m.Guide_Onboard_Account_Tip'),
-          btn: this.$i18n.t('m.Guide_Onboard_Account_Btn'),
-          done: Boolean(ob.accountDone),
-        },
-        {
-          key: 'judge',
-          label: this.$i18n.t('m.Guide_Onboard_Judge_Label'),
-          tip: this.$i18n.t('m.Guide_Onboard_Judge_Tip'),
-          btn: this.$i18n.t('m.Guide_Onboard_Judge_Btn'),
-          done: Boolean(this.judgeReadDone || ob.firstAcDone),
-        },
-        {
-          key: 'firstAc',
-          label: this.$i18n.t('m.Guide_Onboard_First_Label'),
-          tip: this.$i18n.t('m.Guide_Onboard_First_Tip', { target: warmupLabel }),
-          btn: ob.warmupProblemId
-            ? this.$i18n.t('m.Guide_Onboard_First_Btn_With_Pid', { pid: ob.warmupProblemId })
-            : this.$i18n.t('m.Guide_Onboard_First_Btn_Fallback'),
-          done: Boolean(ob.firstAcDone),
-        },
-        {
-          key: 'startNode',
-          label: this.$i18n.t('m.Guide_Onboard_Node_Label'),
-          tip: this.$i18n.t('m.Guide_Onboard_Node_Tip'),
-          btn: this.$i18n.t('m.Guide_Onboard_Node_Btn'),
-          done: Boolean(ob.startedNodeDone || this.nodeOpenedDone),
-        },
-      ];
-    },
-    currentOnboardingIdx() {
-      return this.onboardingSteps.findIndex((s) => !s.done);
-    },
-    currentOnboardingStep() {
-      return this.currentOnboardingIdx >= 0 ? this.onboardingSteps[this.currentOnboardingIdx] : null;
-    },
-    shouldShowOnboarding() {
-      const ob = this.guide.onboarding || {};
-      return Boolean(ob.showOnboarding) && this.currentOnboardingIdx >= 0;
-    },
     activeJudgeInfo() {
       return this.judgeStatuses.find((j) => j.code === this.selectedJudgeCode) || this.judgeStatuses[1];
     },
@@ -939,20 +1022,73 @@ export default {
       return this.selectedLang === 'cpp' ? 'C++' : this.selectedLang === 'python' ? 'Python' : 'Java';
     },
     currentIoCode() {
-      const sc = this.ioTemplates[this.selectedIoScenario] || this.ioTemplates.multiT;
+      const sc = this.ioTemplates[this.selectedIoScenario] || this.ioTemplates.single;
       return sc[this.selectedLang] || sc.cpp;
     },
-    activeNodeTemplate() {
-      if (!this.activeNode) return '';
-      if (this.selectedLang === 'python') return this.activeNode.templatePython || this.activeNode.templateCpp || '';
-      if (this.selectedLang === 'java') return this.activeNode.templateJava || this.activeNode.templateCpp || '';
-      return this.activeNode.templateCpp || '';
+    activeNode() {
+      return this.activeNodeId != null ? this.treeLayout.nodeById[this.activeNodeId] || null : null;
+    },
+    activeFrontier() {
+      return this.activeFrontierParentId != null
+        ? this.treeLayout.frontierByParentId[this.activeFrontierParentId] || null
+        : null;
+    },
+    activeFrontierParentNode() {
+      return this.activeFrontier
+        ? this.treeLayout.nodeById[this.activeFrontier.parentId] || null
+        : null;
     },
     activeNodePrerequisites() {
       if (!this.activeNode || !this.activeNode.prerequisiteIds) return [];
       return this.activeNode.prerequisiteIds
-        .map((id) => this.allNodesMap[id])
+        .map((id) => this.treeLayout.nodeById[id])
         .filter(Boolean);
+    },
+    activeNodeChildren() {
+      if (!this.activeNode) return [];
+      return this.treeLayout.positionedNodes.filter((n) =>
+        (n.prerequisiteIds || []).includes(this.activeNode.id)
+      );
+    },
+    activeNodeFrontier() {
+      if (!this.activeNode) return null;
+      return this.treeLayout.frontierByParentId[this.activeNode.id] || null;
+    },
+    activeNodeParsedObjectives() {
+      return parseObjectivesAndPitfalls(this.activeNode ? this.activeNode.objectives : []);
+    },
+    activeNodeMasterySummary() {
+      const node = this.activeNode;
+      if (!node) return '';
+      if (node.visualStatus === 'done') {
+        return this.$i18n.t('m.Guide_Skill_Chain_Done');
+      }
+      if (node.totalCount > 0) {
+        const need = this.getRequiredCount(node);
+        const rem = Math.max(0, need - (node.acCount || 0));
+        return this.$i18n.t('m.Guide_Skill_Chain_Need', {
+          rem,
+          ac: node.acCount || 0,
+          need,
+        });
+      }
+      if (this.hasBoundTags(node) && node.tagMasteryTarget > 0) {
+        return this.$i18n.t('m.Guide_Skill_Chain_Tag_Need', {
+          ac: node.tagAcCount || 0,
+          target: node.tagMasteryTarget,
+        });
+      }
+      return this.$i18n.t('m.Guide_Node_Unbound');
+    },
+    activeNodeTemplate() {
+      if (!this.activeNode) return '';
+      if (this.selectedLang === 'python') {
+        return this.activeNode.templatePython || this.activeNode.templateCpp || '';
+      }
+      if (this.selectedLang === 'java') {
+        return this.activeNode.templateJava || this.activeNode.templateCpp || '';
+      }
+      return this.activeNode.templateCpp || '';
     },
     activeNodeDocs() {
       if (!this.activeNode || !this.activeNode.docLinks) return [];
@@ -970,24 +1106,10 @@ export default {
     isAuthenticated() {
       this.fetchLearningGuide();
     },
-    showPublicDiscussion: {
-      immediate: true,
-      handler(canShow) {
-        if (canShow && !this.discussionsFetched) {
-          this.fetchRecentDiscussions();
-        } else if (!canShow) {
-          this.recentDiscussions = [];
-        }
-      },
-    },
   },
   methods: {
     handleWindowResize() {
       this.viewportWidth = window.innerWidth;
-    },
-    initData() {
-      this.fetchLearningGuide();
-      this.fetchRecentContests();
     },
     fetchLearningGuide() {
       this.loading = true;
@@ -995,24 +1117,12 @@ export default {
         (res) => {
           const data = res.data.data || {};
           this.guide = Object.assign({}, this.guide, data);
-          if (this.guide.recommendedStageId) {
-            this.activeStageId = this.guide.recommendedStageId;
-            const stage = (this.guide.stages || []).find((s) => s.id === this.activeStageId);
-            if (stage && stage.targetLevel) {
-              this.selectedGoal = stage.targetLevel;
-            }
-          } else if (this.guide.stages && this.guide.stages.length > 0) {
-            this.activeStageId = this.guide.stages[0].id;
+          if (this.activeBranch !== 'all') {
+            const exists = (this.guide.stages || []).some((s) => String(s.id) === this.activeBranch);
+            if (!exists) this.activeBranch = 'all';
           }
-          // 若节点详情抽屉处于打开状态，同步更新为最新进度对象
-          if (this.activeNode) {
-            const refreshed = this.allNodesMap[this.activeNode.id];
-            if (refreshed) {
-              this.activeNode = refreshed;
-            } else {
-              this.drawerVisible = false;
-              this.activeNode = null;
-            }
+          if (this.drawerMode === 'node' && this.activeNodeId != null && !this.treeLayout.nodeById[this.activeNodeId]) {
+            this.closeDrawer();
           }
           this.loading = false;
         },
@@ -1021,27 +1131,124 @@ export default {
         }
       );
     },
-    fetchRecentContests() {
-      api.getRecentContests().then(
-        (res) => {
-          this.recentContests = (res.data.data || []).slice(0, 3);
-        },
-        () => {}
+    hasBoundTags(node) {
+      return Boolean(node && node.tagIds && String(node.tagIds).trim().length > 0);
+    },
+    getRequiredCount(node) {
+      if (!node) return 0;
+      if (typeof node.requiredCount === 'number' && node.requiredCount >= 0) {
+        return node.requiredCount;
+      }
+      if (node.totalCount > 0) {
+        const threshold = node.passThreshold || 75;
+        for (let k = 1; k <= node.totalCount; k++) {
+          if (Math.min(100, Math.round((k * 100) / node.totalCount)) >= threshold) {
+            return k;
+          }
+        }
+        return node.totalCount;
+      }
+      return this.hasBoundTags(node) ? node.tagMasteryTarget || 0 : 0;
+    },
+    getRemainingCount(node) {
+      if (!node || node.visualStatus === 'done') return 0;
+      if (node.totalCount > 0) {
+        return Math.max(0, this.getRequiredCount(node) - (node.acCount || 0));
+      }
+      if (this.hasBoundTags(node) && node.tagMasteryTarget > 0) {
+        return Math.max(0, node.tagMasteryTarget - (node.tagAcCount || 0));
+      }
+      return 0;
+    },
+    formatNodeCounter(node) {
+      if (node.totalCount > 0) {
+        return `${node.acCount || 0}/${node.totalCount}`;
+      }
+      if (this.hasBoundTags(node) && node.tagMasteryTarget > 0) {
+        return `${node.tagAcCount || 0}/${node.tagMasteryTarget}`;
+      }
+      return '0/0';
+    },
+    isRecommendedNode(node) {
+      return Boolean(
+        this.recommendedNode &&
+          this.recommendedNode.id === node.id &&
+          node.visualStatus !== 'done'
       );
     },
-    fetchRecentDiscussions() {
-      if (!this.showPublicDiscussion) {
-        this.recentDiscussions = [];
+    isEdgeInBranch(edge) {
+      return this.branchRelatedIds.has(edge.fromId) && this.branchRelatedIds.has(edge.toId);
+    },
+    isPrereqEdge(edge) {
+      return this.hoveredLocked && this.prereqTrace.edges.has(edge.key);
+    },
+    isDirectHoverEdge(edge) {
+      return (
+        this.hoveredId != null &&
+        !this.hoveredLocked &&
+        (edge.fromId === this.hoveredId || edge.toId === this.hoveredId)
+      );
+    },
+    isPrereqHighlighted(nodeId) {
+      return this.hoveredLocked && this.prereqTrace.nodes.has(nodeId);
+    },
+    selectBranch(branchKey) {
+      this.activeBranch = branchKey;
+    },
+    setHover(nodeId) {
+      this.hoveredId = nodeId;
+    },
+    toggleTool(key) {
+      this.openToolKey = this.openToolKey === key ? null : key;
+    },
+    handleLangChange(lang) {
+      localStorage.setItem(GUIDE_LANG_STORAGE_KEY, lang);
+    },
+    setLang(lang) {
+      this.selectedLang = lang;
+      localStorage.setItem(GUIDE_LANG_STORAGE_KEY, lang);
+    },
+    handleHeroPrimaryAction() {
+      if (!this.guide.authenticated) {
+        this.$store.dispatch('changeModalStatus', { visible: true });
         return;
       }
-      this.discussionsFetched = true;
-      api.getDiscussionList(3, { currentPage: 1 }).then(
-        (res) => {
-          const page = res.data.data;
-          this.recentDiscussions = page && page.records ? page.records.slice(0, 3) : [];
-        },
-        () => {}
-      );
+      if (this.recommendedNode) {
+        this.openNodeDrawer(this.recommendedNode);
+        return;
+      }
+      this.goProblemBank();
+    },
+    focusRecommended() {
+      if (!this.recommendedNode) return;
+      this.activeBranch = 'all';
+      this.$nextTick(() => {
+        const refVal = this.$refs['skillNode_' + this.recommendedNode.id];
+        const el = Array.isArray(refVal) ? refVal[0] : refVal;
+        if (el && el.scrollIntoView) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+        }
+        myMessage.success(
+          this.$i18n.t('m.Guide_Skill_Focused_Msg', { title: this.recommendedNode.title })
+        );
+      });
+    },
+    openNodeDrawer(node) {
+      if (!node) return;
+      this.drawerMode = 'node';
+      this.activeNodeId = node.id;
+      this.activeFrontierParentId = null;
+      this.drawerVisible = true;
+    },
+    openFrontierDrawer(frontier) {
+      if (!frontier) return;
+      this.drawerMode = 'frontier';
+      this.activeFrontierParentId = frontier.parentId;
+      this.activeNodeId = null;
+      this.drawerVisible = true;
+    },
+    closeDrawer() {
+      this.drawerVisible = false;
     },
     isSafeDocUrl(url) {
       if (!url || typeof url !== 'string') return false;
@@ -1074,116 +1281,16 @@ export default {
         color: '#fff',
       };
     },
-    handleGoalChange(goal) {
-      const match = (this.guide.stages || []).find((s) => s.targetLevel === goal);
-      if (match) {
-        this.activeStageId = match.id;
-        this.showAllStages = false;
-      }
-    },
-    handleLangChange(lang) {
-      localStorage.setItem(GUIDE_LANG_STORAGE_KEY, lang);
-    },
-    handleHeroPrimaryAction() {
-      if (!this.guide.authenticated) {
-        this.$store.dispatch('changeModalStatus', { visible: true });
-        return;
-      }
-      const next = this.guide.nextAction;
-      if (next && next.problemId) {
-        this.goProblem(next.problemId, next.trainingId);
-        return;
-      }
-      if (next && next.nodeId && this.allNodesMap[next.nodeId]) {
-        this.openNodeDrawer(this.allNodesMap[next.nodeId]);
-        return;
-      }
-      this.$router.push('/problem');
-    },
-    handleOnboardingAction(key) {
-      if (key === 'account') {
-        this.$store.dispatch('changeModalStatus', { visible: true });
-      } else if (key === 'judge') {
-        this.judgeReadDone = true;
-        localStorage.setItem(JUDGE_READ_STORAGE_KEY, '1');
-        this.openToolKey = 'judge';
-        this.$nextTick(() => {
-          const el = this.$refs.toolboxCard && this.$refs.toolboxCard.$el;
-          if (el && el.scrollIntoView) {
-            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }
-        });
-        myMessage.success(this.$i18n.t('m.Guide_Onboard_Judge_Checked'));
-      } else if (key === 'firstAc') {
-        const ob = this.guide.onboarding || {};
-        if (ob.warmupProblemId) {
-          this.goProblem(ob.warmupProblemId, ob.warmupTrainingId);
-        } else {
-          this.$router.push('/problem');
-        }
-      } else if (key === 'startNode') {
-        const nextNodeId = this.guide.nextAction && this.guide.nextAction.nodeId;
-        let targetNode = nextNodeId ? this.allNodesMap[nextNodeId] : null;
-        if (!targetNode) {
-          const nonEmptyStage = (this.guide.stages || []).find(
-            (st) => st.nodes && st.nodes.length > 0
-          );
-          targetNode = nonEmptyStage ? nonEmptyStage.nodes[0] : null;
-        }
-        if (targetNode) {
-          this.openNodeDrawer(targetNode);
-        } else {
-          this.$router.push('/training');
-        }
-      }
-    },
-    selectStage(stageId) {
-      this.activeStageId = stageId;
-      this.highlightedNodeId = null;
-    },
-    locateNode(nodeId) {
-      const ownerStage = (this.guide.stages || []).find((st) =>
-        (st.nodes || []).some((n) => n.id === nodeId)
-      );
-      if (ownerStage) {
-        this.activeStageId = ownerStage.id;
-      }
-      this.highlightedNodeId = nodeId;
-      this.$nextTick(() => {
-        const refVal = this.$refs['nodeCard_' + nodeId];
-        const el = Array.isArray(refVal) ? refVal[0] : refVal;
-        if (el && el.scrollIntoView) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-      });
-    },
-    openNodeDrawer(node) {
-      this.activeNode = node;
-      this.drawerVisible = true;
-      if (!this.nodeOpenedDone) {
-        this.nodeOpenedDone = true;
-        localStorage.setItem(NODE_OPENED_STORAGE_KEY, '1');
-      }
-    },
-    toggleTool(key) {
-      this.openToolKey = this.openToolKey === key ? null : key;
-    },
-    formatStageProgress(stage) {
-      if (stage.totalCount > 0) {
-        return `${stage.acCount}/${stage.totalCount}`;
-      }
-      const done = (stage.nodes || []).filter((n) => n.userStatus === 'done').length;
-      return `${done}/${(stage.nodes || []).length}`;
-    },
-    nodeStatusTagType(status) {
+    visualStatusTagType(status) {
       if (status === 'done') return 'success';
-      if (status === 'doing') return '';
+      if (status === 'doing' || status === 'unlocked') return '';
       return 'info';
     },
-    nodeStatusText(status) {
-      if (status === 'done') return this.$i18n.t('m.Guide_Node_Done');
-      if (status === 'doing') return this.$i18n.t('m.Guide_Node_Doing');
-      return this.$i18n.t('m.Guide_Node_Todo');
+    visualStatusText(status) {
+      if (status === 'done') return this.$i18n.t('m.Guide_Skill_Status_Done');
+      if (status === 'doing') return this.$i18n.t('m.Guide_Skill_Status_Doing');
+      if (status === 'unlocked') return this.$i18n.t('m.Guide_Skill_Status_Unlocked');
+      return this.$i18n.t('m.Guide_Skill_Status_Locked');
     },
     goProblem(problemId, trainingId) {
       if (trainingId && this.isAuthenticated) {
@@ -1204,28 +1311,15 @@ export default {
         this.$store.dispatch('changeModalStatus', { visible: true });
         return;
       }
-      this.drawerVisible = false;
+      this.closeDrawer();
       this.$router.push({
         name: 'TrainingDetails',
         params: { trainingID: trainingId },
       });
     },
-    goContest(cid) {
-      if (!this.isAuthenticated) {
-        myMessage.warning(this.$i18n.t('m.Please_login_first'));
-        this.$store.dispatch('changeModalStatus', { visible: true });
-      } else {
-        this.$router.push({
-          name: 'ContestDetails',
-          params: { contestID: cid },
-        });
-      }
-    },
-    goDiscussion(did) {
-      this.$router.push({
-        name: 'DiscussionDetails',
-        params: { discussionID: did },
-      });
+    goProblemBank() {
+      this.closeDrawer();
+      this.$router.push('/problem');
     },
     copyText(text) {
       const onSuccess = () => myMessage.success(this.$i18n.t('m.Guide_Copy_Success'));
@@ -1257,85 +1351,66 @@ export default {
 
 <style scoped>
 .guide-page {
-  max-width: 1120px;
-  margin: 0 auto 24px auto;
+  max-width: 1240px;
+  margin: 0 auto 36px auto;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 20px;
 }
 
 .guide-card {
   border-radius: 8px !important;
   border: 1px solid #ebeef5;
   box-shadow: 0 2px 10px 0 rgba(0, 0, 0, 0.05) !important;
+  overflow: hidden;
 }
 
-.hero-card {
-  background: linear-gradient(125deg, #ffffff 62%, #f4f9ff 100%);
-}
-
-.hero-layout {
+/* ---------------- 1. 顶部精简 Hero ---------------- */
+.hero-bar {
+  padding: 20px 26px;
+  background: linear-gradient(125deg, #ffffff 65%, #f3f9ff 100%);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 28px;
-  padding: 6px 8px;
+  gap: 20px;
+  flex-wrap: wrap;
 }
 
-.hero-main {
+.hero-left {
   flex: 1;
-  min-width: 0;
+  min-width: 260px;
 }
 
-.hero-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-
-.hero-heading {
-  margin: 0 0 8px 0;
-  font-size: 22px;
-  font-weight: 600;
-  color: #303133;
-  line-height: 1.35;
-}
-
-.hero-sub {
-  margin: 0 0 16px 0;
-  font-size: 14px;
-  color: #606266;
-  line-height: 1.6;
-}
-
-.hero-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-.hero-prefs {
+.hero-meta-row {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
-.hero-locate-link {
-  font-size: 12px;
-  color: #409eff;
+.hero-title {
+  margin: 8px 0 4px 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: #303133;
+  line-height: 1.4;
 }
 
-.slim-progress-wrap {
+.hero-sub {
+  margin: 0 0 12px 0;
+  font-size: 13px;
+  color: #606266;
+  line-height: 1.55;
+}
+
+.hero-progress-row {
   display: flex;
   align-items: center;
   gap: 12px;
   max-width: 440px;
 }
 
-.slim-progress-track {
+.slim-track {
   flex: 1;
   height: 7px;
   border-radius: 99px;
@@ -1343,15 +1418,29 @@ export default {
   overflow: hidden;
 }
 
-.slim-progress-fill {
+.slim-fill {
   height: 100%;
   border-radius: 99px;
   background: #409eff;
   transition: width 0.3s ease;
 }
 
-.slim-progress-fill.is-done {
+.slim-fill.is-done {
   background: #19be6b;
+}
+
+.hero-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.hero-cta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .muted-text {
@@ -1363,322 +1452,33 @@ export default {
   white-space: nowrap;
 }
 
-/* 起航条 */
-.stepper-row {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 16px;
-}
-
-.stepper-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.stepper-num {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  font-size: 12px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  border: 1.5px solid #dcdfe6;
-  color: #909399;
-  background: #fff;
-}
-
-.stepper-item.is-done .stepper-num {
-  background: #19be6b;
-  border-color: #19be6b;
-  color: #fff;
-}
-
-.stepper-item.is-current .stepper-num {
-  background: #409eff;
-  border-color: #409eff;
-  color: #fff;
-}
-
-.stepper-label {
-  font-size: 13px;
-  color: #909399;
-  white-space: nowrap;
-}
-
-.stepper-item.is-done .stepper-label {
-  color: #606266;
-}
-
-.stepper-item.is-current .stepper-label {
-  color: #303133;
-  font-weight: 600;
-}
-
-.stepper-line {
-  flex: 1;
-  height: 1px;
-  background: #e4e7ed;
-}
-
-.stepper-item.is-done .stepper-line {
-  background: #b7ebcf;
-}
-
-.onboard-focus-bar {
-  background: #f7faff;
-  border: 1px solid #d9ecff;
-  border-radius: 6px;
-  padding: 12px 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
-}
-
-.onboard-focus-text {
-  font-size: 13px;
-  color: #303133;
-}
-
-/* 通用区块头 */
-.section-header {
-  padding: 15px 24px;
-  border-bottom: 1px solid #f0f2f5;
+/* ---------------- 2. 常用速查工具（置于技能树之上，默认折叠） ---------------- */
+.tool-row {
+  padding: 14px 22px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px;
-}
-
-.section-header-right {
-  display: flex;
-  align-items: center;
   gap: 12px;
 }
 
-.section-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: #303133;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.accent-bar {
-  width: 3px;
-  height: 16px;
-  border-radius: 2px;
-  background: #409eff;
-  display: inline-block;
-}
-
-.card-pad {
-  padding: 22px 24px;
-}
-
-.list-pad {
-  padding: 12px 24px 16px 24px;
-}
-
-.empty-wrap {
-  padding: 24px;
-}
-
-/* 阶段 Tab */
-.stage-tabs {
-  display: grid;
-  border-bottom: 1px solid #ebeef5;
-  background: #fafbfc;
-}
-
-.stage-tab {
-  padding: 14px 18px;
-  cursor: pointer;
-  border-bottom: 2px solid transparent;
-  transition: all 0.16s ease;
-}
-
-.stage-tab:hover {
-  background: #f4f8fd;
-}
-
-.stage-tab.is-active {
-  background: #fff;
-  border-bottom-color: #409eff;
-}
-
-.stage-tab-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-  color: #909399;
-  margin-bottom: 4px;
-}
-
-.stage-tab.is-active .stage-tab-top {
-  color: #409eff;
-  font-weight: 600;
-}
-
-.stage-tab-name {
-  font-size: 14px;
-  font-weight: 600;
-  color: #303133;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.stage-block-gap {
-  margin-top: 26px;
-  padding-top: 22px;
-  border-top: 1px solid #f0f2f5;
-}
-
-.stage-caption {
-  margin-bottom: 16px;
-}
-
-.stage-caption-title {
-  font-size: 15px;
-  color: #303133;
-  margin-right: 10px;
-}
-
-/* 节点卡片 */
-.nodes-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.clean-node-card {
-  background: #fff;
-  border: 1px solid #e6e9f0;
-  border-radius: 8px;
-  padding: 18px;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 16px;
-  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.16s ease;
-}
-
-.clean-node-card:hover {
-  border-color: #409eff;
-  box-shadow: 0 6px 18px rgba(64, 158, 255, 0.11);
-  transform: translateY(-2px);
-}
-
-.clean-node-card.is-highlighted {
-  border-color: #409eff;
-  box-shadow: 0 0 0 2px rgba(64, 158, 255, 0.25);
-}
-
-.node-card-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.node-badges {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  flex-shrink: 0;
-}
-
-.clean-node-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: #303133;
-  line-height: 1.4;
-}
-
-.clean-node-brief {
-  margin: 6px 0 0 0;
+.tool-row-title {
   font-size: 13px;
-  color: #909399;
-  line-height: 1.5;
-}
-
-.node-progress-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.node-count-text {
-  font-size: 12px;
-  color: #909399;
-  white-space: nowrap;
-}
-
-/* 快捷帮助区 */
-.tool-tiles {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-}
-
-.tool-tile {
-  padding: 14px 16px;
-  border-radius: 6px;
-  border: 1px solid #ebeef5;
-  background: #fafbfc;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  transition: all 0.16s ease;
-}
-
-.tool-tile:hover {
-  border-color: #b3d8ff;
-  background: #f4f9ff;
-}
-
-.tool-tile.is-open {
-  border-color: #409eff;
-  background: #ecf5ff;
-}
-
-.tool-tile-title {
-  font-size: 14px;
   font-weight: 600;
   color: #303133;
 }
 
-.tool-tile-sub {
-  font-size: 12px;
-  color: #909399;
-  margin-top: 2px;
+.tool-btn-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
-.tool-arrow {
-  color: #909399;
-}
-
-.tool-panel {
-  margin-top: 18px;
-  padding-top: 18px;
+.tool-drawer-box {
+  padding: 16px 22px 20px 22px;
   border-top: 1px solid #ebeef5;
+  background: #fafbfc;
 }
 
 .status-pills {
@@ -1693,10 +1493,10 @@ export default {
 }
 
 .judge-detail-box {
-  background: #f8f9fb;
+  background: #ffffff;
   border: 1px solid #ebeef5;
   border-radius: 6px;
-  padding: 14px 16px;
+  padding: 12px 14px;
 }
 
 .judge-detail-head {
@@ -1705,7 +1505,7 @@ export default {
   gap: 10px;
   flex-wrap: wrap;
   margin-bottom: 6px;
-  font-size: 14px;
+  font-size: 13px;
   color: #303133;
 }
 
@@ -1723,12 +1523,20 @@ export default {
   margin-bottom: 10px;
 }
 
-.code-box {
+.io-btn-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.code-pre {
   margin: 0;
   padding: 12px 14px;
   background: #f8f8f9;
   border: 1px solid #dcdfe6;
   border-radius: 5px;
+  font-family: Consolas, Menlo, Courier, monospace;
   font-size: 13px;
   line-height: 1.55;
   overflow-x: auto;
@@ -1738,12 +1546,12 @@ export default {
 .rules-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 14px;
 }
 
 .rule-card {
   border-radius: 6px;
-  padding: 14px 16px;
+  padding: 12px 14px;
 }
 
 .rule-acm {
@@ -1755,6 +1563,7 @@ export default {
   color: #19be6b;
   font-weight: 600;
   margin-bottom: 6px;
+  font-size: 13px;
 }
 
 .rule-oi {
@@ -1766,87 +1575,563 @@ export default {
   color: #e6a23c;
   font-weight: 600;
   margin-bottom: 6px;
+  font-size: 13px;
 }
 
 .rule-body {
   margin: 0;
   font-size: 13px;
   color: #606266;
-  line-height: 1.7;
+  line-height: 1.65;
 }
 
-/* 底部双栏 */
-.two-col {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 22px;
-}
-
-.two-col.is-single {
-  grid-template-columns: 1fr;
-}
-
-.more-link {
-  font-size: 12px;
-  color: #409eff;
-}
-
-.clean-list-row {
-  padding: 12px 0;
-  border-bottom: 1px solid #f2f4f7;
+/* ---------------- 3. 核心算法技能树卡片 ---------------- */
+.tree-header {
+  padding: 14px 22px;
+  border-bottom: 1px solid #ebeef5;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
-  cursor: pointer;
 }
 
-.clean-list-row:last-child {
-  border-bottom: none;
-}
-
-.clean-list-row:hover .clean-row-title {
-  color: #409eff;
-}
-
-.clean-row-title {
-  font-size: 14px;
-  font-weight: 500;
-  color: #303133;
-  transition: color 0.15s;
-}
-
-.clean-row-meta {
-  font-size: 12px;
-  color: #909399;
-  margin-top: 3px;
-}
-
-.row-tags {
+.branch-pills {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
-.discussion-title-wrap {
+.branch-pill {
+  padding: 5px 12px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid #e4e7ed;
+  background: #fafbfc;
+  color: #606266;
+  cursor: pointer;
+  transition: all 0.15s;
+  outline: none;
+}
+
+.branch-pill:hover {
+  border-color: #b3d8ff;
+  color: #409eff;
+}
+
+.branch-pill.is-active {
+  background: #409eff;
+  border-color: #409eff;
+  color: #ffffff;
+}
+
+.tree-legend {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #909399;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.empty-wrap {
+  padding: 32px 24px;
+}
+
+/* 画布容器（支持横向滚动 + 柔和点阵背景） */
+.tree-viewport {
+  position: relative;
+  overflow-x: auto;
+  background-color: #fafcfe;
+  background-image: radial-gradient(#dde5ef 1px, transparent 1px);
+  background-size: 20px 20px;
+  padding: 22px 24px 18px 24px;
+}
+
+.tree-canvas {
+  position: relative;
+  margin: 0 auto;
+}
+
+.tier-root-tag {
+  position: absolute;
+  top: 12px;
+  left: 16px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #909399;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid #ebeef5;
+  padding: 3px 10px;
+  border-radius: 99px;
+  pointer-events: none;
+}
+
+.lane-backdrop {
+  position: absolute;
+  width: 210px;
+  border-radius: 12px 12px 0 0;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(255, 255, 255, 0.45) 72%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  border: 1px solid #eaedf4;
+  border-bottom: none;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 76%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 76%, transparent 100%);
+  pointer-events: none;
+  transition: opacity 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+}
+
+.lane-backdrop.is-branch-focus {
+  background: linear-gradient(
+    180deg,
+    rgba(236, 245, 255, 0.6) 0%,
+    rgba(236, 245, 255, 0.35) 74%,
+    rgba(236, 245, 255, 0) 100%
+  );
+  border-color: #b3d8ff;
+}
+
+.lane-label {
+  position: absolute;
+  width: 192px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: #495060;
+  padding: 5px 10px;
+  border-radius: 99px;
+  background: #ffffff;
+  border: 1px solid #e4e7ed;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+  pointer-events: none;
+  transition: opacity 0.2s, border-color 0.2s, color 0.2s, background-color 0.2s;
+  box-sizing: border-box;
+}
+
+.lane-label.is-branch-focus {
+  border-color: #409eff;
+  color: #409eff;
+  background: #ecf5ff;
+}
+
+.tree-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.tree-edge {
+  fill: none;
+  stroke-width: 2;
+  transition: stroke 0.18s ease, stroke-width 0.18s ease, opacity 0.18s ease;
+}
+
+.tree-edge.edge-done {
+  stroke: #19be6b;
+  opacity: 0.92;
+}
+
+.tree-edge.edge-unlocked {
+  stroke: #409eff;
+  opacity: 0.9;
+}
+
+.tree-edge.edge-locked {
+  stroke: #cfd6e2;
+  stroke-dasharray: 5 4;
+  opacity: 0.55;
+}
+
+.tree-edge.is-branch-dim {
+  opacity: 0.14 !important;
+}
+
+.tree-edge.is-hover-edge {
+  stroke-width: 3;
+  opacity: 1 !important;
+}
+
+.tree-edge.is-prereq-edge {
+  stroke: #409eff !important;
+  stroke-dasharray: none !important;
+  stroke-width: 2.8;
+  opacity: 1 !important;
+}
+
+/* 底部延伸虚线 */
+.horizon-ray {
+  fill: none;
+  stroke-linecap: round;
+  transition: opacity 0.2s ease, stroke-width 0.2s ease;
+}
+
+.horizon-ray-main {
+  stroke-width: 1.8;
+  stroke-dasharray: 5 4;
+  opacity: 0.72;
+}
+
+.horizon-ray-fan {
+  stroke-width: 1.3;
+  stroke-dasharray: 3 4;
+  opacity: 0.48;
+}
+
+.horizon-ray-tail {
+  stroke-width: 1.5;
+  stroke-dasharray: 3 4;
+  opacity: 0.55;
+}
+
+.horizon-ray.is-ray-lit {
+  opacity: 0.92;
+}
+
+.horizon-ray.is-ray-hover {
+  opacity: 1 !important;
+  stroke-width: 2.3;
+}
+
+.horizon-ray.is-branch-dim {
+  opacity: 0.12 !important;
+}
+
+/* 技能节点卡片 */
+.skill-node {
+  position: absolute;
+  box-sizing: border-box;
+  background: #ffffff;
+  border: 1.5px solid #dcdfe6;
+  border-radius: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease, opacity 0.18s ease, background-color 0.18s ease;
+  user-select: none;
+}
+
+.skill-node.is-side-node {
+  padding: 7px 11px 8px 11px;
+}
+
+.node-sub {
+  font-size: 11px;
+  color: #909399;
+  line-height: 1.2;
+  margin-top: -2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 常态层级：已完成 & 已解锁常亮；未解锁较暗退后 */
+.skill-node.state-done {
+  border-color: #19be6b;
+  background: #f6fdf9;
+  opacity: 1;
+}
+
+.skill-node.state-doing {
+  border-color: #409eff;
+  background: #f5faff;
+  opacity: 1;
+}
+
+.skill-node.state-unlocked {
+  border-color: #8cc5ff;
+  background: #ffffff;
+  opacity: 1;
+}
+
+.skill-node.state-locked {
+  border-style: dashed;
+  border-color: #cfd6e2;
+  background: #f3f5f8;
+  color: #909399;
+  opacity: 0.52;
+}
+
+.skill-node.is-recommended {
+  border-color: #409eff;
+  box-shadow: 0 0 0 2.5px rgba(64, 158, 255, 0.22);
+}
+
+/* 仅分支筛选时淡化无关分支 */
+.skill-node.is-branch-dim {
+  opacity: 0.18 !important;
+}
+
+/* 悬停到节点本身：轻微高亮（绝不压暗其他常亮节点） */
+.skill-node.is-self-hover {
+  transform: translateY(-2px);
+  opacity: 1 !important;
+  z-index: 12;
+  box-shadow: 0 6px 16px rgba(64, 158, 255, 0.22);
+}
+
+.skill-node.state-done.is-self-hover {
+  box-shadow: 0 6px 16px rgba(25, 190, 107, 0.24);
+}
+
+.skill-node.state-locked.is-self-hover {
+  border-color: #409eff;
+  background: #ffffff;
+}
+
+/* 悬停到未解锁节点时，高亮其前置依赖节点 */
+.skill-node.is-prereq-highlight {
+  opacity: 1 !important;
+  border-style: solid !important;
+  border-color: #409eff !important;
+  background: #f2f8ff !important;
+  box-shadow: 0 0 0 3px rgba(64, 158, 255, 0.28);
+  z-index: 10;
+}
+
+.skill-node.state-done.is-prereq-highlight {
+  border-color: #19be6b !important;
+  background: #effcf4 !important;
+  box-shadow: 0 0 0 3px rgba(25, 190, 107, 0.24);
+}
+
+.node-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.node-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.skill-node.is-side-node .node-name {
+  -webkit-line-clamp: 1;
+}
+
+.skill-node.state-locked .node-name {
+  color: #7f8795;
+  font-weight: 500;
+}
+
+.node-status-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.icon-done {
+  background: #19be6b;
+  color: #fff;
+}
+
+.icon-doing {
+  background: #409eff;
+  color: #fff;
+}
+
+.icon-unlocked {
+  background: #ecf5ff;
+  color: #409eff;
+  border: 1px solid #b3d8ff;
+}
+
+.icon-locked {
+  background: #f4f4f5;
+  color: #c0c4cc;
+  font-size: 10px;
+}
+
+.node-bottom {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
 }
 
-.min-w-0 {
-  min-width: 0;
-}
-
-.ellipsis {
+.node-mini-bar {
+  flex: 1;
+  height: 5px;
+  border-radius: 99px;
+  background: #ebeef5;
   overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.node-mini-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: #409eff;
+  transition: width 0.25s;
+}
+
+.skill-node.state-done .node-mini-fill {
+  background: #19be6b;
+}
+
+.node-meta-num {
+  font-size: 11px;
+  color: #909399;
+  font-family: Consolas, Menlo, monospace;
   white-space: nowrap;
 }
 
-/* 抽屉 */
+.node-float-badge {
+  position: absolute;
+  top: -10px;
+  right: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 99px;
+  line-height: 16px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+}
+
+.badge-rec {
+  background: #409eff;
+  color: #ffffff;
+}
+
+.badge-weak {
+  background: #e6a23c;
+  color: #ffffff;
+}
+
+/* 底部虚线钩边延伸节点 */
+.frontier-node {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1.5px dashed #b9cde2;
+  background: rgba(255, 255, 255, 0.74);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  cursor: pointer;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.18s ease, background-color 0.18s ease;
+  user-select: none;
+}
+
+.frontier-node:hover {
+  transform: translateY(-2px);
+  border-color: #409eff;
+  background: #ffffff;
+  box-shadow: 0 5px 14px rgba(64, 158, 255, 0.14);
+}
+
+.frontier-node.is-parent-done {
+  border-color: #7bd6a8;
+  background: rgba(246, 253, 249, 0.85);
+}
+
+.frontier-node.is-parent-done:hover {
+  border-color: #19be6b;
+  background: #f6fdf9;
+  box-shadow: 0 5px 14px rgba(25, 190, 107, 0.16);
+}
+
+.frontier-node.is-branch-dim {
+  opacity: 0.18 !important;
+}
+
+.frontier-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.frontier-primary {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #495060;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.frontier-node:hover .frontier-primary {
+  color: #409eff;
+}
+
+.frontier-node.is-parent-done:hover .frontier-primary {
+  color: #19be6b;
+}
+
+.frontier-more-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px dashed #c0cedd;
+  color: #909399;
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.frontier-node.is-parent-done .frontier-more-icon {
+  border-color: #7bd6a8;
+  color: #19be6b;
+}
+
+.frontier-node:hover .frontier-more-icon {
+  border-color: #409eff;
+  color: #409eff;
+}
+
+.frontier-secondary {
+  font-size: 11.5px;
+  color: #909399;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------------- 4. 节点 & 进阶延伸抽屉 ---------------- */
 .drawer-shell {
   height: 100%;
   display: flex;
@@ -1866,6 +2151,7 @@ export default {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 6px;
 }
 
@@ -1878,6 +2164,7 @@ export default {
 
 .drawer-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 20px 22px;
   display: flex;
@@ -1894,29 +2181,73 @@ export default {
   justify-content: space-between;
 }
 
-.drawer-progress-box {
-  background: #f8f9fb;
-  border: 1px solid #ebeef5;
+.chain-box {
+  background: #f8fbff;
+  border: 1px solid #d9ecff;
   border-radius: 6px;
-  padding: 14px 16px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
 }
 
-.drawer-progress-top {
+.chain-progress-top {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.chain-summary-text {
+  color: #303133;
   font-size: 13px;
-  margin-bottom: 8px;
 }
 
-.prereq-row {
-  margin-top: 10px;
-  font-size: 12px;
+.chain-pct {
+  font-family: Consolas, Menlo, monospace;
+  color: #409eff;
+  font-weight: 600;
+}
+
+.chain-line {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
+  margin-top: 2px;
 }
 
-.prereq-link {
+.root-prereq-ok {
+  color: #19be6b;
+  font-weight: 500;
+}
+
+.chain-chip {
+  padding: 2px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  border: 1px solid #dcdfe6;
+  background: #fff;
+  color: #495060;
+  transition: all 0.15s;
+}
+
+.chain-chip:hover {
+  border-color: #409eff;
+  color: #409eff;
+}
+
+.chain-chip.is-done {
+  border-color: #b7ebcf;
+  background: #f0f9eb;
+  color: #19be6b;
+}
+
+.chain-chip.is-frontier-chip {
+  border-style: dashed;
+  border-color: #8cc5ff;
+  background: #f5faff;
   color: #409eff;
 }
 
@@ -1924,13 +2255,99 @@ export default {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
 }
 
 .drawer-block-title {
   font-size: 14px;
   font-weight: 600;
   color: #303133;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
+}
+
+.drawer-block-head .drawer-block-title {
+  margin-bottom: 0;
+}
+
+.tier-group {
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.prob-row {
+  padding: 10px 12px;
+  border-bottom: 1px solid #f2f4f7;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.prob-row:last-child {
+  border-bottom: none;
+}
+
+.prob-row:hover {
+  background: #f5faff;
+}
+
+.prob-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+
+.prob-status-tag {
+  flex-shrink: 0;
+}
+
+.prob-status-dot {
+  color: #c0c4cc;
+  font-size: 13px;
+  width: 24px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.prob-pid {
+  font-family: Consolas, Menlo, monospace;
+  color: #409eff;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.prob-title {
+  color: #303133;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prob-title.is-ac {
+  color: #19be6b;
+}
+
+.prob-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.empty-problem-tip {
+  font-size: 12.5px;
+  color: #909399;
+  padding: 12px 14px;
+  border: 1px dashed #dcdfe6;
+  border-radius: 6px;
+  background: #fafbfc;
 }
 
 .objectives-list {
@@ -1939,6 +2356,30 @@ export default {
   font-size: 13px;
   color: #606266;
   line-height: 1.8;
+}
+
+.pitfall-box {
+  background: #fffbf4;
+  border: 1px solid #faecd8;
+  border-radius: 6px;
+  padding: 10px 14px;
+  font-size: 13px;
+  color: #606266;
+  line-height: 1.65;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pitfall-label {
+  color: #e6a23c;
+}
+
+.template-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .doc-links-wrap {
@@ -1969,38 +2410,85 @@ export default {
   font-weight: 500;
 }
 
-@media screen and (max-width: 992px) {
-  .nodes-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .tool-tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+/* Frontier drawer styles */
+.frontier-lead-box {
+  background: linear-gradient(135deg, #f6faff 0%, #eef6ff 100%);
+}
+
+.frontier-lead-text {
+  font-size: 13px;
+  color: #495060;
+  line-height: 1.65;
+}
+
+.frontier-dir-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.frontier-dir-card {
+  padding: 12px 14px;
+  border: 1px solid #e6eef8;
+  border-radius: 8px;
+  background: #fafcff;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.frontier-dir-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #ecf5ff;
+  color: #409eff;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.frontier-dir-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 2px;
+}
+
+.frontier-dir-desc {
+  font-size: 12.5px;
+  color: #606266;
+  line-height: 1.5;
+}
+
+.frontier-how-box {
+  background: #f8fafc;
+  border: 1px dashed #cbdcf0;
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-size: 12.5px;
+  color: #606266;
+  line-height: 1.7;
+}
+
+.frontier-how-title {
+  color: #409eff;
+  display: block;
+  margin-bottom: 4px;
 }
 
 @media screen and (max-width: 768px) {
-  .hero-layout {
-    flex-direction: column;
+  .hero-bar {
+    padding: 16px 18px;
+  }
+  .hero-right {
     align-items: flex-start;
   }
-  .hero-actions {
-    align-items: flex-start;
-    width: 100%;
-  }
-  .stepper-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .stepper-line {
-    display: none;
-  }
-  .nodes-grid,
-  .tool-tiles,
-  .rules-grid,
-  .two-col {
+  .rules-grid {
     grid-template-columns: 1fr;
-  }
-  .stage-tabs {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   }
 }
 </style>

@@ -108,10 +108,12 @@ public class LearningGuideVO implements Serializable {
         private Boolean status;
         private Integer acCount;
         private Integer totalCount;
+        private Integer requiredCount;
         private Integer tagAcCount;
         private Integer progress;
         /** todo | doing | done */
         private String userStatus;
+        private Boolean unlocked;
         private Boolean masteredByTags;
         private Boolean weakHint;
         private List<ProblemItemVO> problems = new ArrayList<>();

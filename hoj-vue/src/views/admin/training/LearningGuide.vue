@@ -77,6 +77,23 @@
                 </el-tag>
               </template>
             </el-table-column>
+            <el-table-column :label="$t('m.Admin_Guide_Col_Prereqs')" min-width="150">
+              <template slot-scope="{ row }">
+                <template v-if="formatPrereqList(row.prerequisiteIds).length > 0">
+                  <el-tag
+                    v-for="pre in formatPrereqList(row.prerequisiteIds)"
+                    :key="pre.id"
+                    size="mini"
+                    type="info"
+                    effect="plain"
+                    style="margin: 2px 4px 2px 0"
+                  >
+                    {{ pre.title }}
+                  </el-tag>
+                </template>
+                <span v-else class="muted">{{ $t('m.Admin_Guide_No_Prereq') }}</span>
+              </template>
+            </el-table-column>
             <el-table-column :label="$t('m.Admin_Guide_Col_Binding')" min-width="180">
               <template slot-scope="{ row }">
                 <el-tag v-if="row.trainingId" size="mini" style="margin-right: 6px">
@@ -322,7 +339,7 @@
                 <el-option
                   v-for="n in allNodeOptions"
                   :key="n.id"
-                  :label="n.title"
+                  :label="`[#${n.id}] ${n.title}`"
                   :value="n.id"
                   :disabled="isCandidatePrereqDisabled(n.id)"
                 ></el-option>
@@ -433,6 +450,13 @@ export default {
       const set = new Set();
       this.allNodeOptions.forEach((n) => set.add(n.id));
       return set;
+    },
+    allNodeTitleMap() {
+      const map = {};
+      this.allNodeOptions.forEach((n) => {
+        map[n.id] = n.title;
+      });
+      return map;
     },
     // 构建反向依赖图：若节点 X 直接或间接前置依赖当前编辑的 nodeForm.id，则禁止将 X 选为当前节点的前置，杜绝环依赖
     dependentNodesOfCurrent() {
@@ -561,6 +585,12 @@ export default {
     formatTagLabel(tag) {
       const oj = tag.oj || 'ME';
       return `${tag.name} (${oj})`;
+    },
+    formatPrereqList(csv) {
+      return this.parseCsvIds(csv).map((id) => ({
+        id,
+        title: this.allNodeTitleMap[id] || `#${id}`,
+      }));
     },
     difficultyTagStyle(diffText) {
       const color = this.difficultyColorMap[diffText] || '#606266';

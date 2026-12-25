@@ -162,6 +162,7 @@ public class LearningGuideManager {
         List<LearningGuideVO.StageVO> stageVOs = new ArrayList<>();
         Set<Long> uniquePathPids = new LinkedHashSet<>();
         Set<Long> uniquePathSolvedPids = new LinkedHashSet<>();
+        Set<Long> doneNodeIds = new HashSet<>();
         int doneNodeCount = 0;
         int totalNodeCount = 0;
         boolean anyNodeStarted = false;
@@ -237,25 +238,31 @@ public class LearningGuideManager {
                         ? node.getPassThreshold() : DEFAULT_PASS_THRESHOLD;
                 int tagTarget = (node.getTagMasteryTarget() != null && node.getTagMasteryTarget() > 0)
                         ? node.getTagMasteryTarget() : 0;
+                int effectiveTagTarget = !nodeTagIds.isEmpty() ? tagTarget : 0;
 
                 int nodeTotal = problemItems.size();
                 int progress;
                 if (nodeTotal > 0) {
                     progress = Math.min(100, (int) Math.round(nodeAc * 100.0 / nodeTotal));
-                } else if (tagTarget > 0) {
-                    progress = Math.min(100, (int) Math.round(tagAcCount * 100.0 / tagTarget));
+                } else if (effectiveTagTarget > 0) {
+                    progress = Math.min(100, (int) Math.round(tagAcCount * 100.0 / effectiveTagTarget));
                 } else {
                     progress = 0;
                 }
 
+                int requiredCount = computeRequiredCount(nodeTotal, passThreshold, effectiveTagTarget);
+
                 boolean clearedByProblems = nodeTotal > 0 && progress >= passThreshold;
-                boolean clearedByTags = tagTarget > 0 && tagAcCount >= tagTarget;
+                boolean clearedByTags = effectiveTagTarget > 0 && tagAcCount >= effectiveTagTarget;
                 boolean masteredByTags = clearedByTags && !clearedByProblems;
 
                 String nodeStatus;
                 if (clearedByProblems || clearedByTags) {
                     nodeStatus = "done";
                     doneNodeCount++;
+                    if (node.getId() != null) {
+                        doneNodeIds.add(node.getId());
+                    }
                 } else if (nodeAc > 0 || nodeAttempted || tagAcCount > 0) {
                     nodeStatus = "doing";
                     stageAllDone = false;
@@ -297,6 +304,7 @@ public class LearningGuideManager {
                         .setStatus(node.getStatus())
                         .setAcCount(nodeAc)
                         .setTotalCount(nodeTotal)
+                        .setRequiredCount(requiredCount)
                         .setTagAcCount(tagAcCount)
                         .setProgress(progress)
                         .setUserStatus(nodeStatus)
@@ -319,11 +327,38 @@ public class LearningGuideManager {
                     .setNodes(nodeVOs));
         }
 
-        // 计算推荐当前阶段与下一步行动（跳过暂无启用节点的空阶段，防止推荐进度死锁）
+        // 基于全图已完成节点集合计算每个节点的前置解锁状态（支持跨分支/任意顺序配置前置依赖）
+        for (LearningGuideVO.StageVO stageVO : stageVOs) {
+            for (LearningGuideVO.NodeVO nodeVO : stageVO.getNodes()) {
+                boolean prereqsMet = true;
+                for (Long preId : nodeVO.getPrerequisiteIds()) {
+                    if (!doneNodeIds.contains(preId)) {
+                        prereqsMet = false;
+                        break;
+                    }
+                }
+                nodeVO.setUnlocked(prereqsMet);
+            }
+        }
+
+        // 计算技能树 DAG 推荐节点与下一步行动：
+        // 1. 正在学习且存在已尝试未 AC 题目的节点
+        // 2. 正在学习的节点
+        // 3. 前置已满足（已解锁）的未完成节点
+        // 4. 其余未完成节点兜底（防止空阶段或特殊前置导致推荐死锁）
         Long recommendedStageId = null;
         LearningGuideVO.NextActionVO nextAction = null;
         LearningGuideVO.StageVO firstNonEmptyStage = null;
         LearningGuideVO.StageVO lastNonEmptyStage = null;
+
+        LearningGuideVO.StageVO doingAttemptedStage = null;
+        LearningGuideVO.NodeVO doingAttemptedNode = null;
+        LearningGuideVO.StageVO doingStage = null;
+        LearningGuideVO.NodeVO doingNode = null;
+        LearningGuideVO.StageVO unlockedStage = null;
+        LearningGuideVO.NodeVO unlockedNode = null;
+        LearningGuideVO.StageVO fallbackTodoStage = null;
+        LearningGuideVO.NodeVO fallbackTodoNode = null;
 
         for (LearningGuideVO.StageVO stageVO : stageVOs) {
             if (!stageVO.getNodes().isEmpty()) {
@@ -331,25 +366,66 @@ public class LearningGuideManager {
                     firstNonEmptyStage = stageVO;
                 }
                 lastNonEmptyStage = stageVO;
-                if (recommendedStageId == null && !Boolean.TRUE.equals(stageVO.getAllDone())) {
-                    recommendedStageId = stageVO.getId();
-                    nextAction = pickNextAction(stageVO);
+                for (LearningGuideVO.NodeVO nodeVO : stageVO.getNodes()) {
+                    if ("done".equals(nodeVO.getUserStatus())) {
+                        continue;
+                    }
+                    if ("doing".equals(nodeVO.getUserStatus())) {
+                        if (doingStage == null) {
+                            doingStage = stageVO;
+                            doingNode = nodeVO;
+                        }
+                        if (doingAttemptedStage == null && hasAttemptedProblem(nodeVO)) {
+                            doingAttemptedStage = stageVO;
+                            doingAttemptedNode = nodeVO;
+                        }
+                    } else if (Boolean.TRUE.equals(nodeVO.getUnlocked())) {
+                        if (unlockedStage == null) {
+                            unlockedStage = stageVO;
+                            unlockedNode = nodeVO;
+                        }
+                    } else if (fallbackTodoStage == null) {
+                        fallbackTodoStage = stageVO;
+                        fallbackTodoNode = nodeVO;
+                    }
                 }
             }
         }
-        if (recommendedStageId == null) {
-            if (lastNonEmptyStage != null) {
-                recommendedStageId = lastNonEmptyStage.getId();
-                nextAction = new LearningGuideVO.NextActionVO()
-                        .setStageId(lastNonEmptyStage.getId())
-                        .setStageCode(lastNonEmptyStage.getCode())
-                        .setStageTitle(lastNonEmptyStage.getTitle())
-                        .setReason("all_done");
-            } else if (!stageVOs.isEmpty()) {
-                LearningGuideVO.StageVO fallbackStage = stageVOs.get(0);
-                recommendedStageId = fallbackStage.getId();
-                nextAction = pickNextAction(fallbackStage);
-            }
+
+        LearningGuideVO.StageVO recStage = null;
+        LearningGuideVO.NodeVO recNode = null;
+        if (doingAttemptedNode != null) {
+            recStage = doingAttemptedStage;
+            recNode = doingAttemptedNode;
+        } else if (doingNode != null) {
+            recStage = doingStage;
+            recNode = doingNode;
+        } else if (unlockedNode != null) {
+            recStage = unlockedStage;
+            recNode = unlockedNode;
+        } else if (fallbackTodoNode != null) {
+            recStage = fallbackTodoStage;
+            recNode = fallbackTodoNode;
+        }
+
+        if (recStage != null && recNode != null) {
+            recommendedStageId = recStage.getId();
+            nextAction = buildNextAction(recStage, recNode);
+        } else if (lastNonEmptyStage != null) {
+            recommendedStageId = lastNonEmptyStage.getId();
+            nextAction = new LearningGuideVO.NextActionVO()
+                    .setStageId(lastNonEmptyStage.getId())
+                    .setStageCode(lastNonEmptyStage.getCode())
+                    .setStageTitle(lastNonEmptyStage.getTitle())
+                    .setReason("all_done");
+        } else if (!stageVOs.isEmpty()) {
+            LearningGuideVO.StageVO fallbackStage = stageVOs.get(0);
+            recommendedStageId = fallbackStage.getId();
+            nextAction = new LearningGuideVO.NextActionVO()
+                    .setStageId(fallbackStage.getId())
+                    .setStageCode(fallbackStage.getCode())
+                    .setStageTitle(fallbackStage.getTitle())
+                    .setReason("open_node");
         }
 
         boolean firstStageDone = firstNonEmptyStage != null && Boolean.TRUE.equals(firstNonEmptyStage.getAllDone());
@@ -379,25 +455,31 @@ public class LearningGuideManager {
                 .setStages(stageVOs);
     }
 
-    private LearningGuideVO.NextActionVO pickNextAction(LearningGuideVO.StageVO stageVO) {
-        LearningGuideVO.NodeVO targetNode = null;
-        for (LearningGuideVO.NodeVO node : stageVO.getNodes()) {
-            if (!"done".equals(node.getUserStatus())) {
-                targetNode = node;
-                break;
+    private static int computeRequiredCount(int nodeTotal, int passThreshold, int tagTarget) {
+        if (nodeTotal > 0) {
+            for (int k = 1; k <= nodeTotal; k++) {
+                if (Math.min(100, (int) Math.round(k * 100.0 / nodeTotal)) >= passThreshold) {
+                    return k;
+                }
+            }
+            return nodeTotal;
+        }
+        return Math.max(0, tagTarget);
+    }
+
+    private static boolean hasAttemptedProblem(LearningGuideVO.NodeVO nodeVO) {
+        if (nodeVO == null || CollectionUtils.isEmpty(nodeVO.getProblems())) {
+            return false;
+        }
+        for (LearningGuideVO.ProblemItemVO p : nodeVO.getProblems()) {
+            if ("attempted".equals(p.getUserStatus())) {
+                return true;
             }
         }
-        if (targetNode == null && !stageVO.getNodes().isEmpty()) {
-            targetNode = stageVO.getNodes().get(0);
-        }
-        if (targetNode == null) {
-            return new LearningGuideVO.NextActionVO()
-                    .setStageId(stageVO.getId())
-                    .setStageCode(stageVO.getCode())
-                    .setStageTitle(stageVO.getTitle())
-                    .setReason("open_node");
-        }
+        return false;
+    }
 
+    private LearningGuideVO.NextActionVO buildNextAction(LearningGuideVO.StageVO stageVO, LearningGuideVO.NodeVO targetNode) {
         // 优先推荐节点内已尝试未AC的题目，其次推荐第一道未开始题目
         LearningGuideVO.ProblemItemVO attempted = null;
         LearningGuideVO.ProblemItemVO firstTodo = null;

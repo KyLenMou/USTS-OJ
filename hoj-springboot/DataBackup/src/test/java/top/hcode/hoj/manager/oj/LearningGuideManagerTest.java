@@ -369,4 +369,78 @@ class LearningGuideManagerTest {
         verify(stageService, times(1)).removeById(1L);
         verify(nodeService, times(1)).update(any(UpdateWrapper.class));
     }
+
+    @Test
+    void skillTreeDagUnlockStatusRequiredCountAndCrossBranchRecommendationWork() {
+        LearningStage rootStage = new LearningStage().setId(1L).setCode("root").setTitle("🌱 基础根基").setTargetLevel("starter").setSortOrder(1).setStatus(true);
+        LearningStage thinkingStage = new LearningStage().setId(2L).setCode("thinking").setTitle("⚡ 算法思维").setTargetLevel("algo").setSortOrder(2).setStatus(true);
+        LearningStage dsStage = new LearningStage().setId(3L).setCode("ds").setTitle("🐛 数据结构").setTargetLevel("algo").setSortOrder(3).setStatus(true);
+
+        // rootIo (done) -> thinkingPrefix (unlocked, untouched) & dsStack (doing with attempted) -> dsBit (needs BOTH prefix & stack -> locked)
+        LearningNode rootIo = new LearningNode().setId(101L).setStageId(1L).setTitle("标准 I/O 与语法")
+                .setProblemIds("1001,1002,1003").setPassThreshold(67).setTagMasteryTarget(0).setSortOrder(1).setStatus(true);
+        LearningNode thinkingPrefix = new LearningNode().setId(201L).setStageId(2L).setTitle("前缀和与差分")
+                .setPrerequisiteIds("101").setProblemIds("2001,2002,2003").setPassThreshold(75).setTagMasteryTarget(0).setSortOrder(1).setStatus(true);
+        LearningNode dsStack = new LearningNode().setId(301L).setStageId(3L).setTitle("栈、队列与单调结构")
+                .setPrerequisiteIds("101,999").setProblemIds("3001,3002").setPassThreshold(67).setTagMasteryTarget(0).setSortOrder(1).setStatus(true);
+        LearningNode dsBit = new LearningNode().setId(302L).setStageId(3L).setTitle("树状数组 (BIT)")
+                .setPrerequisiteIds("201,301").setTagIds("30").setPassThreshold(67).setTagMasteryTarget(4).setSortOrder(2).setStatus(true);
+        LearningNode unboundNode = new LearningNode().setId(303L).setStageId(3L).setTitle("线段树与懒标记")
+                .setPrerequisiteIds("302").setPassThreshold(67).setTagMasteryTarget(5).setSortOrder(3).setStatus(true);
+
+        Problem p1003 = new Problem().setId(1003L).setProblemId("1003").setTitle("大整数").setDifficulty(0).setAuth(1).setIsGroup(false);
+        Problem p2003 = new Problem().setId(2003L).setProblemId("2003").setTitle("二维前缀和").setDifficulty(2).setAuth(1).setIsGroup(false);
+        Problem p3001 = new Problem().setId(3001L).setProblemId("3001").setTitle("单调栈").setDifficulty(2).setAuth(1).setIsGroup(false);
+        Problem p3002 = new Problem().setId(3002L).setProblemId("3002").setTitle("单调队列").setDifficulty(2).setAuth(1).setIsGroup(false);
+
+        when(stageService.list(any())).thenReturn(Arrays.asList(rootStage, thinkingStage, dsStage));
+        when(nodeService.list(any())).thenReturn(Arrays.asList(rootIo, thinkingPrefix, dsStack, dsBit, unboundNode));
+        when(trainingService.list(any())).thenReturn(Collections.emptyList());
+        when(problemService.list(any())).thenReturn(Arrays.asList(p1001, p1002, p1003, p2001, p2002, p2003, p3001, p3002));
+        // User solved 2/3 of rootIo (67% >= 67% -> done!) and attempted 3001 in dsStack
+        when(acService.list(any())).thenReturn(Arrays.asList(
+                new UserAcproblem().setUid("u6").setPid(1001L),
+                new UserAcproblem().setUid("u6").setPid(1002L)
+        ));
+        when(judgeService.list(any()))
+                .thenReturn(Collections.singletonList(new Judge().setPid(3001L).setStatus(-1).setCid(0L)))
+                .thenReturn(Collections.emptyList());
+        when(problemTagService.list(any())).thenReturn(Collections.emptyList());
+
+        LearningGuideVO vo = manager.getLearningGuide("u6", "eva");
+        LearningGuideVO.NodeVO ioVo = vo.getStages().get(0).getNodes().get(0);
+        LearningGuideVO.NodeVO prefixVo = vo.getStages().get(1).getNodes().get(0);
+        LearningGuideVO.NodeVO stackVo = vo.getStages().get(2).getNodes().get(0);
+        LearningGuideVO.NodeVO bitVo = vo.getStages().get(2).getNodes().get(1);
+        LearningGuideVO.NodeVO segVo = vo.getStages().get(2).getNodes().get(2);
+
+        // requiredCount matches passThreshold rounding cleanly
+        assertEquals(2, ioVo.getRequiredCount());
+        assertEquals("done", ioVo.getUserStatus());
+        assertTrue(ioVo.getUnlocked());
+
+        assertEquals(3, prefixVo.getRequiredCount());
+        assertEquals("todo", prefixVo.getUserStatus());
+        assertTrue(prefixVo.getUnlocked(), "前置 rootIo 已点亮，前缀和应已解锁");
+
+        // disabled/non-existent prereq 999 is filtered out, so dsStack is unlocked
+        assertEquals(Collections.singletonList(101L), stackVo.getPrerequisiteIds());
+        assertTrue(stackVo.getUnlocked());
+        assertEquals("doing", stackVo.getUserStatus());
+
+        // dsBit needs BOTH 201 and 301 -> still locked; tag-only requiredCount == tagMasteryTarget (4)
+        assertFalse(bitVo.getUnlocked(), "双前置未全部点亮时应保持待解锁");
+        assertEquals(4, bitVo.getRequiredCount());
+
+        // unbound node with no problems and no tagIds must report requiredCount == 0 (not misleading 5)
+        assertFalse(segVo.getUnlocked());
+        assertEquals(0, segVo.getRequiredCount());
+        assertEquals(0, segVo.getProgress());
+
+        // DAG recommendation prioritizes doing+attempted dsStack (stage 3) over untouched unlocked thinkingPrefix (stage 2)
+        assertEquals(3L, vo.getRecommendedStageId());
+        assertEquals(301L, vo.getNextAction().getNodeId());
+        assertEquals("3001", vo.getNextAction().getProblemId());
+        assertEquals("continue_attempted", vo.getNextAction().getReason());
+    }
 }
