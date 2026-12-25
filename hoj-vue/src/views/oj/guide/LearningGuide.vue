@@ -627,10 +627,10 @@
           </div>
 
           <!-- 核心参考模板 -->
-          <div v-if="activeNodeTemplate">
+          <div v-if="availableNodeTemplateLangs.length > 0">
             <div class="drawer-block-head">
               <span class="drawer-block-title">
-                {{ $t('m.Guide_Drawer_Template', { lang: langDisplayName }) }}
+                {{ $t('m.Guide_Drawer_Template', { lang: effectiveNodeTemplateLangName }) }}
               </span>
               <div class="template-actions">
                 <el-button-group>
@@ -638,10 +638,11 @@
                     v-for="lang in ['cpp', 'python', 'java']"
                     :key="lang"
                     size="mini"
-                    :type="selectedLang === lang ? 'primary' : ''"
+                    :type="effectiveNodeTemplateLang === lang ? 'primary' : ''"
+                    :disabled="!availableNodeTemplateLangs.includes(lang)"
                     @click="setLang(lang)"
                   >
-                    {{ lang === 'cpp' ? 'C++' : lang === 'python' ? 'Python' : 'Java' }}
+                    {{ formatLangDisplayName(lang) }}
                   </el-button>
                 </el-button-group>
                 <el-button
@@ -752,7 +753,7 @@
             {{ $t('m.Guide_Skill_Return_Tree') }}
           </el-button>
           <el-button type="primary" size="small" @click="goProblemBank">
-            {{ $t('m.Guide_Frontier_Go_Problems', { tag: activeFrontier.problemTag }) }}
+            {{ $t('m.Guide_Frontier_Go_Problems') }}
           </el-button>
         </div>
       </div>
@@ -784,12 +785,8 @@ export default {
         authenticated: false,
         username: '',
         totalAcCount: 0,
-        pathSolvedCount: 0,
-        pathTotalCount: 0,
         doneNodeCount: 0,
         totalNodeCount: 0,
-        recommendedStageId: null,
-        onboarding: null,
         nextAction: null,
         stages: [],
       },
@@ -1019,7 +1016,7 @@ export default {
       return this.judgeStatuses.find((j) => j.code === this.selectedJudgeCode) || this.judgeStatuses[1];
     },
     langDisplayName() {
-      return this.selectedLang === 'cpp' ? 'C++' : this.selectedLang === 'python' ? 'Python' : 'Java';
+      return this.formatLangDisplayName(this.selectedLang);
     },
     currentIoCode() {
       const sc = this.ioTemplates[this.selectedIoScenario] || this.ioTemplates.single;
@@ -1080,13 +1077,31 @@ export default {
       }
       return this.$i18n.t('m.Guide_Node_Unbound');
     },
-    activeNodeTemplate() {
-      if (!this.activeNode) return '';
-      if (this.selectedLang === 'python') {
-        return this.activeNode.templatePython || this.activeNode.templateCpp || '';
+    availableNodeTemplateLangs() {
+      if (!this.activeNode) return [];
+      const langs = [];
+      if (this.hasTemplateContent(this.activeNode.templateCpp)) langs.push('cpp');
+      if (this.hasTemplateContent(this.activeNode.templatePython)) langs.push('python');
+      if (this.hasTemplateContent(this.activeNode.templateJava)) langs.push('java');
+      return langs;
+    },
+    effectiveNodeTemplateLang() {
+      if (this.availableNodeTemplateLangs.length === 0) return null;
+      if (this.availableNodeTemplateLangs.includes(this.selectedLang)) {
+        return this.selectedLang;
       }
-      if (this.selectedLang === 'java') {
-        return this.activeNode.templateJava || this.activeNode.templateCpp || '';
+      return this.availableNodeTemplateLangs[0];
+    },
+    effectiveNodeTemplateLangName() {
+      return this.formatLangDisplayName(this.effectiveNodeTemplateLang || this.selectedLang);
+    },
+    activeNodeTemplate() {
+      if (!this.activeNode || !this.effectiveNodeTemplateLang) return '';
+      if (this.effectiveNodeTemplateLang === 'python') {
+        return this.activeNode.templatePython || '';
+      }
+      if (this.effectiveNodeTemplateLang === 'java') {
+        return this.activeNode.templateJava || '';
       }
       return this.activeNode.templateCpp || '';
     },
@@ -1130,6 +1145,12 @@ export default {
           this.loading = false;
         }
       );
+    },
+    hasTemplateContent(tpl) {
+      return Boolean(tpl && String(tpl).trim().length > 0);
+    },
+    formatLangDisplayName(lang) {
+      return lang === 'cpp' ? 'C++' : lang === 'python' ? 'Python' : 'Java';
     },
     hasBoundTags(node) {
       return Boolean(node && node.tagIds && String(node.tagIds).trim().length > 0);
@@ -1194,6 +1215,25 @@ export default {
     },
     selectBranch(branchKey) {
       this.activeBranch = branchKey;
+      if (branchKey === 'all') return;
+      this.$nextTick(() => {
+        const viewport = this.$refs.treeViewport;
+        if (!viewport || viewport.scrollWidth <= viewport.clientWidth) return;
+        const lane = this.treeLayout.laneLabels.find((l) => l.stageKey === branchKey);
+        const firstNode = this.treeLayout.positionedNodes.find((n) => n.stageKey === branchKey);
+        const targetCenter = lane
+          ? lane.left + 96
+          : firstNode
+            ? firstNode.x + firstNode.w / 2
+            : null;
+        if (targetCenter == null) return;
+        const desiredLeft = Math.max(0, Math.round(targetCenter - viewport.clientWidth / 2));
+        if (typeof viewport.scrollTo === 'function') {
+          viewport.scrollTo({ left: desiredLeft, behavior: 'smooth' });
+        } else {
+          viewport.scrollLeft = desiredLeft;
+        }
+      });
     },
     setHover(nodeId) {
       this.hoveredId = nodeId;

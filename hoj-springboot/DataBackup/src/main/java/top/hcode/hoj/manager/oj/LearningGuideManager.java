@@ -33,7 +33,6 @@ import java.util.stream.Collectors;
 public class LearningGuideManager {
 
     private static final int DEFAULT_PASS_THRESHOLD = 75;
-    private static final int ONBOARDING_HIDE_AC_THRESHOLD = 10;
     private static final long WEAK_TAG_WINDOW_MS = 30L * 24 * 3600 * 1000;
     private static final int WEAK_TAG_FAIL_THRESHOLD = 2;
     private static final int MAX_IN_CLAUSE_SIZE = 500;
@@ -100,18 +99,27 @@ public class LearningGuideManager {
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
 
+        Map<Long, List<Long>> rawPrereqsById = new HashMap<>();
         List<LearningNode> nodes = Collections.emptyList();
         if (!activeStageIds.isEmpty()) {
             List<LearningNode> queriedNodes = learningNodeEntityService.list(
                     new QueryWrapper<LearningNode>()
-                            .eq("status", true)
-                            .in("stage_id", activeStageIds)
                             .orderByAsc("sort_order", "id")
             );
             if (!CollectionUtils.isEmpty(queriedNodes)) {
-                nodes = queriedNodes.stream()
-                        .filter(n -> n != null && activeStageIds.contains(n.getStageId()))
-                        .collect(Collectors.toList());
+                List<LearningNode> activeNodes = new ArrayList<>();
+                for (LearningNode n : queriedNodes) {
+                    if (n == null) {
+                        continue;
+                    }
+                    if (n.getId() != null) {
+                        rawPrereqsById.put(n.getId(), parseLongIds(n.getPrerequisiteIds()));
+                    }
+                    if (Boolean.TRUE.equals(n.getStatus()) && activeStageIds.contains(n.getStageId())) {
+                        activeNodes.add(n);
+                    }
+                }
+                nodes = activeNodes;
             }
         }
 
@@ -160,44 +168,27 @@ public class LearningGuideManager {
         }
 
         List<LearningGuideVO.StageVO> stageVOs = new ArrayList<>();
-        Set<Long> uniquePathPids = new LinkedHashSet<>();
-        Set<Long> uniquePathSolvedPids = new LinkedHashSet<>();
         Set<Long> doneNodeIds = new HashSet<>();
         int doneNodeCount = 0;
         int totalNodeCount = 0;
-        boolean anyNodeStarted = false;
-        String warmupProblemId = null;
-        String warmupProblemTitle = null;
-        Long warmupTrainingId = null;
 
         for (LearningStage stage : stages) {
             List<LearningNode> stageNodes = nodesByStage.getOrDefault(stage.getId(), Collections.emptyList());
             List<LearningGuideVO.NodeVO> nodeVOs = new ArrayList<>();
-            int stageAc = 0;
-            int stageTotal = 0;
-            boolean stageAllDone = !stageNodes.isEmpty();
 
             for (LearningNode node : stageNodes) {
                 totalNodeCount++;
                 List<ResolvedProblem> nodeProblems = nodeProblemsMap.getOrDefault(node.getId(), Collections.emptyList());
-                if (warmupProblemId == null && !nodeProblems.isEmpty()) {
-                    ResolvedProblem first = nodeProblems.get(0);
-                    warmupProblemId = first.problem.getProblemId();
-                    warmupProblemTitle = first.problem.getTitle();
-                    warmupTrainingId = first.trainingId;
-                }
 
                 List<LearningGuideVO.ProblemItemVO> problemItems = new ArrayList<>();
                 int nodeAc = 0;
                 boolean nodeAttempted = false;
                 for (ResolvedProblem rp : nodeProblems) {
                     Problem p = rp.problem;
-                    uniquePathPids.add(p.getId());
                     String pStatus;
                     if (solvedPids.contains(p.getId())) {
                         pStatus = "ac";
                         nodeAc++;
-                        uniquePathSolvedPids.add(p.getId());
                     } else if (attemptedNodePids.contains(p.getId())) {
                         pStatus = "attempted";
                         nodeAttempted = true;
@@ -211,10 +202,6 @@ public class LearningGuideManager {
                             .setDifficulty(p.getDifficulty())
                             .setTrainingId(rp.trainingId)
                             .setUserStatus(pStatus));
-                }
-
-                if (nodeAc > 0 || nodeAttempted) {
-                    anyNodeStarted = true;
                 }
 
                 // 按题目 ID 去重统计节点关联标签的已通过题数与近期失败提交次数，避免多标签同题重复累加
@@ -263,24 +250,19 @@ public class LearningGuideManager {
                     if (node.getId() != null) {
                         doneNodeIds.add(node.getId());
                     }
-                } else if (nodeAc > 0 || nodeAttempted || tagAcCount > 0) {
+                } else if (nodeAc > 0 || nodeAttempted) {
                     nodeStatus = "doing";
-                    stageAllDone = false;
                 } else {
                     nodeStatus = "todo";
-                    stageAllDone = false;
                 }
 
                 boolean weakHint = !"done".equals(nodeStatus) && recentTagFails >= WEAK_TAG_FAIL_THRESHOLD;
 
-                stageAc += nodeAc;
-                stageTotal += nodeTotal;
-
                 Long validNodeTrainingId = (node.getTrainingId() != null && resolvedData.validTrainingIds.contains(node.getTrainingId()))
                         ? node.getTrainingId() : null;
-                List<Long> visiblePrereqIds = parseLongIds(node.getPrerequisiteIds()).stream()
-                        .filter(activeNodeIds::contains)
-                        .collect(Collectors.toList());
+                List<Long> visiblePrereqIds = resolveVisiblePrerequisites(
+                        node.getId(), node.getPrerequisiteIds(), activeNodeIds, rawPrereqsById
+                );
 
                 nodeVOs.add(new LearningGuideVO.NodeVO()
                         .setId(node.getId())
@@ -318,12 +300,8 @@ public class LearningGuideManager {
                     .setCode(stage.getCode())
                     .setTitle(stage.getTitle())
                     .setSubtitle(stage.getSubtitle())
-                    .setTargetLevel(stage.getTargetLevel())
                     .setSortOrder(stage.getSortOrder())
                     .setStatus(stage.getStatus())
-                    .setAcCount(stageAc)
-                    .setTotalCount(stageTotal)
-                    .setAllDone(stageAllDone)
                     .setNodes(nodeVOs));
         }
 
@@ -338,81 +316,46 @@ public class LearningGuideManager {
                     }
                 }
                 nodeVO.setUnlocked(prereqsMet);
+                // 纯标签折算节点仅在开启了有效标签阈值、前置已解锁且已有同标签 AC 时进入学习中，
+                // 避免标签折算关闭 (target=0) 或全站偶然过题让未解锁高阶节点越级进入学习中
+                if ("todo".equals(nodeVO.getUserStatus())
+                        && prereqsMet
+                        && nodeVO.getTotalCount() == 0
+                        && nodeVO.getRequiredCount() > 0
+                        && nodeVO.getTagAcCount() != null
+                        && nodeVO.getTagAcCount() > 0) {
+                    nodeVO.setUserStatus("doing");
+                }
             }
         }
 
-        // 计算技能树 DAG 推荐节点与下一步行动：
-        // 1. 正在学习且存在已尝试未 AC 题目的节点
-        // 2. 正在学习的节点
-        // 3. 前置已满足（已解锁）的未完成节点
-        // 4. 其余未完成节点兜底（防止空阶段或特殊前置导致推荐死锁）
-        Long recommendedStageId = null;
+        // 计算技能树 DAG 推荐节点与下一步行动（已解锁节点优先，已绑定任务节点优先于待绑题空节点）
         LearningGuideVO.NextActionVO nextAction = null;
-        LearningGuideVO.StageVO firstNonEmptyStage = null;
         LearningGuideVO.StageVO lastNonEmptyStage = null;
-
-        LearningGuideVO.StageVO doingAttemptedStage = null;
-        LearningGuideVO.NodeVO doingAttemptedNode = null;
-        LearningGuideVO.StageVO doingStage = null;
-        LearningGuideVO.NodeVO doingNode = null;
-        LearningGuideVO.StageVO unlockedStage = null;
-        LearningGuideVO.NodeVO unlockedNode = null;
-        LearningGuideVO.StageVO fallbackTodoStage = null;
-        LearningGuideVO.NodeVO fallbackTodoNode = null;
+        LearningGuideVO.StageVO recStage = null;
+        LearningGuideVO.NodeVO recNode = null;
+        int bestPriority = Integer.MAX_VALUE;
 
         for (LearningGuideVO.StageVO stageVO : stageVOs) {
             if (!stageVO.getNodes().isEmpty()) {
-                if (firstNonEmptyStage == null) {
-                    firstNonEmptyStage = stageVO;
-                }
                 lastNonEmptyStage = stageVO;
                 for (LearningGuideVO.NodeVO nodeVO : stageVO.getNodes()) {
                     if ("done".equals(nodeVO.getUserStatus())) {
                         continue;
                     }
-                    if ("doing".equals(nodeVO.getUserStatus())) {
-                        if (doingStage == null) {
-                            doingStage = stageVO;
-                            doingNode = nodeVO;
-                        }
-                        if (doingAttemptedStage == null && hasAttemptedProblem(nodeVO)) {
-                            doingAttemptedStage = stageVO;
-                            doingAttemptedNode = nodeVO;
-                        }
-                    } else if (Boolean.TRUE.equals(nodeVO.getUnlocked())) {
-                        if (unlockedStage == null) {
-                            unlockedStage = stageVO;
-                            unlockedNode = nodeVO;
-                        }
-                    } else if (fallbackTodoStage == null) {
-                        fallbackTodoStage = stageVO;
-                        fallbackTodoNode = nodeVO;
+                    int priority = recommendPriority(nodeVO);
+                    if (priority < bestPriority) {
+                        bestPriority = priority;
+                        recStage = stageVO;
+                        recNode = nodeVO;
                     }
                 }
             }
         }
 
-        LearningGuideVO.StageVO recStage = null;
-        LearningGuideVO.NodeVO recNode = null;
-        if (doingAttemptedNode != null) {
-            recStage = doingAttemptedStage;
-            recNode = doingAttemptedNode;
-        } else if (doingNode != null) {
-            recStage = doingStage;
-            recNode = doingNode;
-        } else if (unlockedNode != null) {
-            recStage = unlockedStage;
-            recNode = unlockedNode;
-        } else if (fallbackTodoNode != null) {
-            recStage = fallbackTodoStage;
-            recNode = fallbackTodoNode;
-        }
-
         if (recStage != null && recNode != null) {
-            recommendedStageId = recStage.getId();
             nextAction = buildNextAction(recStage, recNode);
         } else if (lastNonEmptyStage != null) {
-            recommendedStageId = lastNonEmptyStage.getId();
             nextAction = new LearningGuideVO.NextActionVO()
                     .setStageId(lastNonEmptyStage.getId())
                     .setStageCode(lastNonEmptyStage.getCode())
@@ -420,7 +363,6 @@ public class LearningGuideManager {
                     .setReason("all_done");
         } else if (!stageVOs.isEmpty()) {
             LearningGuideVO.StageVO fallbackStage = stageVOs.get(0);
-            recommendedStageId = fallbackStage.getId();
             nextAction = new LearningGuideVO.NextActionVO()
                     .setStageId(fallbackStage.getId())
                     .setStageCode(fallbackStage.getCode())
@@ -428,31 +370,85 @@ public class LearningGuideManager {
                     .setReason("open_node");
         }
 
-        boolean firstStageDone = firstNonEmptyStage != null && Boolean.TRUE.equals(firstNonEmptyStage.getAllDone());
-        int totalAcCount = solvedPids.size();
-        boolean showOnboarding = !authenticated || (totalAcCount < ONBOARDING_HIDE_AC_THRESHOLD && !firstStageDone);
-
-        LearningGuideVO.OnboardingVO onboarding = new LearningGuideVO.OnboardingVO()
-                .setShowOnboarding(showOnboarding)
-                .setAccountDone(authenticated)
-                .setFirstAcDone(totalAcCount >= 1)
-                .setStartedNodeDone(anyNodeStarted)
-                .setWarmupProblemId(warmupProblemId)
-                .setWarmupProblemTitle(warmupProblemTitle)
-                .setWarmupTrainingId(warmupTrainingId);
-
         return new LearningGuideVO()
                 .setAuthenticated(authenticated)
                 .setUsername(username)
-                .setTotalAcCount(totalAcCount)
-                .setPathSolvedCount(uniquePathSolvedPids.size())
-                .setPathTotalCount(uniquePathPids.size())
+                .setTotalAcCount(solvedPids.size())
                 .setDoneNodeCount(doneNodeCount)
                 .setTotalNodeCount(totalNodeCount)
-                .setRecommendedStageId(recommendedStageId)
-                .setOnboarding(onboarding)
                 .setNextAction(nextAction)
                 .setStages(stageVOs);
+    }
+
+    private static int recommendPriority(LearningGuideVO.NodeVO nodeVO) {
+        boolean unlocked = Boolean.TRUE.equals(nodeVO.getUnlocked());
+        boolean doing = "doing".equals(nodeVO.getUserStatus());
+        boolean attempted = hasAttemptedProblem(nodeVO);
+        boolean actionable = nodeVO.getRequiredCount() != null && nodeVO.getRequiredCount() > 0;
+        if (unlocked && doing && attempted) {
+            return 1;
+        }
+        if (unlocked && doing) {
+            return 2;
+        }
+        if (unlocked && actionable) {
+            return 3;
+        }
+        if (doing && attempted) {
+            return 4;
+        }
+        if (doing) {
+            return 5;
+        }
+        if (unlocked) {
+            return 6;
+        }
+        if (actionable) {
+            return 7;
+        }
+        return 8;
+    }
+
+    private static List<Long> resolveVisiblePrerequisites(Long selfId,
+                                                          String prerequisiteCsv,
+                                                          Set<Long> activeNodeIds,
+                                                          Map<Long, List<Long>> rawPrereqsById) {
+        List<Long> directIds = parseLongIds(prerequisiteCsv);
+        if (directIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<Long> visible = new LinkedHashSet<>();
+        Set<Long> visitedHidden = new HashSet<>();
+        if (selfId != null) {
+            visitedHidden.add(selfId);
+        }
+        collectVisiblePrerequisites(directIds, selfId, activeNodeIds, rawPrereqsById, visitedHidden, visible);
+        return new ArrayList<>(visible);
+    }
+
+    private static void collectVisiblePrerequisites(List<Long> candidates,
+                                                    Long selfId,
+                                                    Set<Long> activeNodeIds,
+                                                    Map<Long, List<Long>> rawPrereqsById,
+                                                    Set<Long> visitedHidden,
+                                                    Set<Long> visible) {
+        for (Long pid : candidates) {
+            if (pid == null || Objects.equals(pid, selfId)) {
+                continue;
+            }
+            if (activeNodeIds.contains(pid)) {
+                visible.add(pid);
+            } else if (rawPrereqsById.containsKey(pid) && visitedHidden.add(pid)) {
+                collectVisiblePrerequisites(
+                        rawPrereqsById.getOrDefault(pid, Collections.emptyList()),
+                        selfId,
+                        activeNodeIds,
+                        rawPrereqsById,
+                        visitedHidden,
+                        visible
+                );
+            }
+        }
     }
 
     private static int computeRequiredCount(int nodeTotal, int passThreshold, int tagTarget) {

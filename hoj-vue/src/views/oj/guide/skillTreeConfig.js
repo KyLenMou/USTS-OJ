@@ -544,12 +544,43 @@ export function buildSkillTreeLayout(stages, isEnglish = false) {
       if (!parent) return;
 
       let d;
+      const inBranchLanes = parent.laneIndex >= 0 && child.laneIndex >= 0;
+      const laneDiff = inBranchLanes ? Math.abs(child.laneIndex - parent.laneIndex) : 0;
+      const dy = child.y - parent.y;
+
       if (child.isSide && Math.abs(parent.y - (child.y - 4)) <= 8 && child.x > parent.x) {
         const x1 = parent.x + parent.w;
         const y1 = parent.y + parent.h / 2;
         const x2 = child.x;
         const y2 = child.y + child.h / 2;
         d = `M ${x1} ${y1} L ${x2} ${y2}`;
+      } else if (inBranchLanes && laneDiff === 0 && Math.abs(dy) > ROW_STEP) {
+        // 同列跨多行：沿卡片右侧泳道间隙绕行，避免直线穿过中间行卡片
+        const xSide = parent.x + parent.w;
+        const gutterX = xSide + 14;
+        const y1 = parent.y + Math.round(parent.h * 0.5);
+        const y2 = child.y + Math.round(child.h * 0.5);
+        const step = y2 >= y1 ? 16 : -16;
+        d = `M ${xSide} ${y1} Q ${gutterX} ${y1}, ${gutterX} ${y1 + step} L ${gutterX} ${y2 - step} Q ${gutterX} ${y2}, ${xSide} ${y2}`;
+      } else if (inBranchLanes && laneDiff === 1 && dy > ROW_STEP) {
+        // 相邻列跨多行（如 6 -> 12）：沿两列之间的无遮挡纵向间隙走线，避免被中间行卡片遮挡
+        const leftToRight = parent.x < child.x;
+        const x1 = leftToRight ? parent.x + parent.w : parent.x;
+        const y1 = parent.y + Math.round(parent.h * 0.65);
+        const x2 = leftToRight ? child.x : child.x + child.w;
+        const y2 = child.y + Math.round(child.h * 0.35);
+        const gutterX = Math.round((x1 + x2) / 2);
+        d = `M ${x1} ${y1} Q ${gutterX} ${y1}, ${gutterX} ${y1 + 18} L ${gutterX} ${y2 - 18} Q ${gutterX} ${y2}, ${x2} ${y2}`;
+      } else if (inBranchLanes && laneDiff > 1 && dy > ROW_STEP) {
+        // 非相邻列跨多行：沿父列侧边纵向通道下探至目标行上方空白走廊，再横向汇入目标顶部
+        const leftToRight = parent.x < child.x;
+        const x1 = leftToRight ? parent.x + parent.w : parent.x;
+        const y1 = parent.y + Math.round(parent.h * 0.65);
+        const gutterX = leftToRight ? x1 + 15 : x1 - 15;
+        const corridorY = child.y - 22;
+        const x2 = child.x + child.w / 2;
+        const stepX = leftToRight ? 16 : -16;
+        d = `M ${x1} ${y1} Q ${gutterX} ${y1}, ${gutterX} ${y1 + 16} L ${gutterX} ${corridorY - 14} Q ${gutterX} ${corridorY}, ${gutterX + stepX} ${corridorY} L ${x2 - stepX} ${corridorY} Q ${x2} ${corridorY}, ${x2} ${child.y}`;
       } else if (parent.y + parent.h <= child.y) {
         const x1 = parent.x + parent.w / 2;
         const y1 = parent.y + parent.h;

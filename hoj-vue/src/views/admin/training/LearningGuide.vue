@@ -73,7 +73,7 @@
                   effect="dark"
                   :style="difficultyTagStyle(row.difficulty)"
                 >
-                  {{ row.difficulty || '入门' }}
+                  {{ formatDifficultyLabel(row.difficulty) }}
                 </el-tag>
               </template>
             </el-table-column>
@@ -165,13 +165,6 @@
             maxlength="255"
             :placeholder="$t('m.Admin_Guide_Stage_Sub_Ph')"
           ></el-input>
-        </el-form-item>
-        <el-form-item :label="$t('m.Admin_Guide_Target_Level')">
-          <el-select v-model="stageForm.targetLevel" style="width: 100%">
-            <el-option :label="$t('m.Admin_Guide_Target_Starter')" value="starter"></el-option>
-            <el-option :label="$t('m.Admin_Guide_Target_Algo')" value="algo"></el-option>
-            <el-option :label="$t('m.Admin_Guide_Target_Contest')" value="contest"></el-option>
-          </el-select>
         </el-form-item>
         <el-form-item :label="$t('m.Admin_Guide_Col_Sort')">
           <el-input-number v-model="stageForm.sortOrder" :min="0" :max="999"></el-input-number>
@@ -502,9 +495,9 @@ export default {
       const map = {};
       Object.keys(PROBLEM_LEVEL).forEach((k) => {
         const item = PROBLEM_LEVEL[k];
-        map[item.name['zh-CN']] = item.color;
+        map[item.name['zh-CN']] = item;
         if (item.name['en-US']) {
-          map[item.name['en-US']] = item.color;
+          map[item.name['en-US']] = item;
         }
       });
       return map;
@@ -592,8 +585,17 @@ export default {
         title: this.allNodeTitleMap[id] || `#${id}`,
       }));
     },
+    formatDifficultyLabel(diffText) {
+      const text = diffText || '入门';
+      const meta = this.difficultyColorMap[text];
+      if (meta) {
+        return meta.name[this.webLanguage] || meta.name['zh-CN'];
+      }
+      return text;
+    },
     difficultyTagStyle(diffText) {
-      const color = this.difficultyColorMap[diffText] || '#606266';
+      const meta = this.difficultyColorMap[diffText || '入门'];
+      const color = meta ? meta.color : '#606266';
       return {
         backgroundColor: color,
         borderColor: color,
@@ -608,10 +610,9 @@ export default {
         this.stageForm = Object.assign({}, stage);
       } else {
         this.stageForm = {
-          code: `Stage ${this.stageList.length + 1}`,
+          code: '',
           title: '',
           subtitle: '',
-          targetLevel: 'starter',
           sortOrder: this.stageList.length + 1,
           status: true,
         };

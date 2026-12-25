@@ -21,34 +21,13 @@ public class LearningGuideVO implements Serializable {
 
     private Integer totalAcCount;
 
-    private Integer pathSolvedCount;
-
-    private Integer pathTotalCount;
-
     private Integer doneNodeCount;
 
     private Integer totalNodeCount;
 
-    private Long recommendedStageId;
-
-    private OnboardingVO onboarding;
-
     private NextActionVO nextAction;
 
     private List<StageVO> stages = new ArrayList<>();
-
-    @Data
-    @Accessors(chain = true)
-    public static class OnboardingVO implements Serializable {
-        private static final long serialVersionUID = 1L;
-        private Boolean showOnboarding;
-        private Boolean accountDone;
-        private Boolean firstAcDone;
-        private Boolean startedNodeDone;
-        private String warmupProblemId;
-        private String warmupProblemTitle;
-        private Long warmupTrainingId;
-    }
 
     @Data
     @Accessors(chain = true)
@@ -74,12 +53,8 @@ public class LearningGuideVO implements Serializable {
         private String code;
         private String title;
         private String subtitle;
-        private String targetLevel;
         private Integer sortOrder;
         private Boolean status;
-        private Integer acCount;
-        private Integer totalCount;
-        private Boolean allDone;
         private List<NodeVO> nodes = new ArrayList<>();
     }
 

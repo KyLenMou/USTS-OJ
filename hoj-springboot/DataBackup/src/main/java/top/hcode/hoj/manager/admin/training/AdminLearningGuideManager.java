@@ -29,10 +29,6 @@ import java.util.stream.Collectors;
 @Slf4j(topic = "hoj")
 public class AdminLearningGuideManager {
 
-    private static final Set<String> ALLOWED_TARGET_LEVELS = new HashSet<>(
-            Arrays.asList("starter", "algo", "contest")
-    );
-
     @Resource
     private LearningStageEntityService learningStageEntityService;
 
@@ -84,7 +80,6 @@ public class AdminLearningGuideManager {
                 .set("code", stage.getCode())
                 .set("title", stage.getTitle())
                 .set("subtitle", stage.getSubtitle())
-                .set("target_level", stage.getTargetLevel())
                 .set("sort_order", stage.getSortOrder())
                 .set("status", stage.getStatus());
         if (!learningStageEntityService.update(wrapper)) {
@@ -188,14 +183,14 @@ public class AdminLearningGuideManager {
         if (subtitle != null && subtitle.length() > 255) {
             throw new StatusFailException("阶段简介长度不能超过 255 个字符");
         }
-        String targetLevel = StringUtils.isEmpty(stage.getTargetLevel()) ? "starter" : stage.getTargetLevel().trim();
-        if (!ALLOWED_TARGET_LEVELS.contains(targetLevel)) {
-            throw new StatusFailException("目标方向仅支持 starter / algo / contest");
-        }
         stage.setCode(code);
         stage.setTitle(title);
         stage.setSubtitle(subtitle);
-        stage.setTargetLevel(targetLevel);
+        if (StringUtils.isEmpty(stage.getTargetLevel()) || stage.getTargetLevel().trim().isEmpty()) {
+            stage.setTargetLevel("starter");
+        } else {
+            stage.setTargetLevel(stage.getTargetLevel().trim());
+        }
         if (stage.getSortOrder() == null) {
             stage.setSortOrder(0);
         }
