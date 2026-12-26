@@ -7,7 +7,9 @@ import top.hcode.hoj.pojo.entity.guide.LearningStage;
 
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Data
 @Accessors(chain = true)
@@ -113,5 +115,6 @@ public class LearningGuideVO implements Serializable {
         private static final long serialVersionUID = 1L;
         private LearningStage stage;
         private List<LearningNode> nodes = new ArrayList<>();
+        private Map<String, ProblemItemVO> problemMap = new HashMap<>();
     }
 }

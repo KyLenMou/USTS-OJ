@@ -13,10 +13,12 @@ import org.springframework.util.StringUtils;
 import top.hcode.hoj.common.exception.StatusFailException;
 import top.hcode.hoj.dao.guide.LearningNodeEntityService;
 import top.hcode.hoj.dao.guide.LearningStageEntityService;
+import top.hcode.hoj.dao.problem.ProblemEntityService;
 import top.hcode.hoj.dao.training.TrainingEntityService;
 import top.hcode.hoj.manager.oj.LearningGuideManager;
 import top.hcode.hoj.pojo.entity.guide.LearningNode;
 import top.hcode.hoj.pojo.entity.guide.LearningStage;
+import top.hcode.hoj.pojo.entity.problem.Problem;
 import top.hcode.hoj.pojo.entity.training.Training;
 import top.hcode.hoj.pojo.vo.LearningGuideVO;
 import top.hcode.hoj.utils.Constants;
@@ -38,6 +40,9 @@ public class AdminLearningGuideManager {
     @Resource
     private TrainingEntityService trainingEntityService;
 
+    @Resource
+    private ProblemEntityService problemEntityService;
+
     public List<LearningGuideVO.AdminStageVO> getAdminLearningGuideList() {
         List<LearningStage> stages = learningStageEntityService.list(
                 new QueryWrapper<LearningStage>().orderByAsc("sort_order", "id")
@@ -46,17 +51,49 @@ public class AdminLearningGuideManager {
                 new QueryWrapper<LearningNode>().orderByAsc("sort_order", "id")
         );
         Map<Long, List<LearningNode>> byStage = new LinkedHashMap<>();
+        Set<String> allDisplayIds = new LinkedHashSet<>();
         if (!CollectionUtils.isEmpty(nodes)) {
             for (LearningNode node : nodes) {
                 byStage.computeIfAbsent(node.getStageId(), k -> new ArrayList<>()).add(node);
+                allDisplayIds.addAll(LearningGuideManager.parseStringIds(node.getProblemIds()));
+            }
+        }
+        Map<String, LearningGuideVO.ProblemItemVO> globalProblemMap = new HashMap<>();
+        if (!allDisplayIds.isEmpty()) {
+            List<Problem> problems = problemEntityService.list(
+                    new QueryWrapper<Problem>()
+                            .select("id", "problem_id", "title", "difficulty")
+                            .in("problem_id", allDisplayIds)
+            );
+            if (!CollectionUtils.isEmpty(problems)) {
+                for (Problem p : problems) {
+                    if (p != null && !StringUtils.isEmpty(p.getProblemId())) {
+                        globalProblemMap.put(p.getProblemId(), new LearningGuideVO.ProblemItemVO()
+                                .setId(p.getId())
+                                .setProblemId(p.getProblemId())
+                                .setTitle(p.getTitle())
+                                .setDifficulty(p.getDifficulty()));
+                    }
+                }
             }
         }
         List<LearningGuideVO.AdminStageVO> res = new ArrayList<>();
         if (!CollectionUtils.isEmpty(stages)) {
             for (LearningStage stage : stages) {
+                List<LearningNode> stageNodes = byStage.getOrDefault(stage.getId(), Collections.emptyList());
+                Map<String, LearningGuideVO.ProblemItemVO> stageProblemMap = new LinkedHashMap<>();
+                for (LearningNode node : stageNodes) {
+                    for (String pid : LearningGuideManager.parseStringIds(node.getProblemIds())) {
+                        LearningGuideVO.ProblemItemVO meta = globalProblemMap.get(pid);
+                        if (meta != null) {
+                            stageProblemMap.put(pid, meta);
+                        }
+                    }
+                }
                 res.add(new LearningGuideVO.AdminStageVO()
                         .setStage(stage)
-                        .setNodes(byStage.getOrDefault(stage.getId(), Collections.emptyList())));
+                        .setNodes(stageNodes)
+                        .setProblemMap(stageProblemMap));
             }
         }
         return res;
@@ -244,12 +281,13 @@ public class AdminLearningGuideManager {
             throw new StatusFailException("标签掌握题数不能为负数");
         }
 
-        // 规范化题号与标签列表并校验长度
+        // 规范化题号与标签列表并校验长度与公开存在性
         List<String> normalizedProblems = LearningGuideManager.parseStringIds(node.getProblemIds());
         String normalizedProblemCsv = String.join(",", normalizedProblems);
         if (normalizedProblemCsv.length() > 1000) {
             throw new StatusFailException("直接绑定题号列表总长度不能超过 1000 个字符");
         }
+        validateBoundProblems(normalizedProblems);
         node.setProblemIds(normalizedProblemCsv);
 
         List<Long> normalizedTags = LearningGuideManager.parseLongIds(node.getTagIds());
@@ -277,6 +315,41 @@ public class AdminLearningGuideManager {
         }
         if (node.getEstHours() != null) {
             node.setEstHours(node.getEstHours().trim());
+        }
+    }
+
+    private void validateBoundProblems(List<String> displayIds) throws StatusFailException {
+        if (CollectionUtils.isEmpty(displayIds)) {
+            return;
+        }
+        List<Problem> found = problemEntityService.list(
+                new QueryWrapper<Problem>()
+                        .select("id", "problem_id", "auth", "is_group")
+                        .in("problem_id", displayIds)
+        );
+        Map<String, Problem> byDisplayId = new HashMap<>();
+        if (!CollectionUtils.isEmpty(found)) {
+            for (Problem p : found) {
+                if (p != null && !StringUtils.isEmpty(p.getProblemId())) {
+                    byDisplayId.put(p.getProblemId(), p);
+                }
+            }
+        }
+        List<String> missing = new ArrayList<>();
+        List<String> nonPublic = new ArrayList<>();
+        for (String pid : displayIds) {
+            Problem p = byDisplayId.get(pid);
+            if (p == null) {
+                missing.add(pid);
+            } else if (!Objects.equals(p.getAuth(), 1) || Boolean.TRUE.equals(p.getIsGroup())) {
+                nonPublic.add(pid);
+            }
+        }
+        if (!missing.isEmpty()) {
+            throw new StatusFailException("以下绑定题号不存在：" + String.join(", ", missing));
+        }
+        if (!nonPublic.isEmpty()) {
+            throw new StatusFailException("仅支持绑定公开题库题目（非私有/非比赛专用/非团队题目）：" + String.join(", ", nonPublic));
         }
     }
 

@@ -1121,6 +1121,11 @@ export default {
     isAuthenticated() {
       this.fetchLearningGuide();
     },
+    '$route.query.node'() {
+      if (this.treeLayout.positionedNodes.length > 0) {
+        this.consumeRouteTargetNode();
+      }
+    },
   },
   methods: {
     handleWindowResize() {
@@ -1139,6 +1144,7 @@ export default {
           if (this.drawerMode === 'node' && this.activeNodeId != null && !this.treeLayout.nodeById[this.activeNodeId]) {
             this.closeDrawer();
           }
+          this.consumeRouteTargetNode();
           this.loading = false;
         },
         () => {
@@ -1332,16 +1338,39 @@ export default {
       if (status === 'unlocked') return this.$i18n.t('m.Guide_Skill_Status_Unlocked');
       return this.$i18n.t('m.Guide_Skill_Status_Locked');
     },
-    goProblem(problemId, trainingId) {
+    consumeRouteTargetNode() {
+      const rawNode = this.$route && this.$route.query && this.$route.query.node;
+      if (!rawNode) return;
+      const targetId = Number(rawNode);
+      const targetNode =
+        !Number.isNaN(targetId) && targetId > 0 ? this.treeLayout.nodeById[targetId] : null;
+      const nextQuery = Object.assign({}, this.$route.query);
+      delete nextQuery.node;
+      this.$router.replace({ path: this.$route.path, query: nextQuery }).catch(() => {});
+      if (!targetNode) return;
+      this.openNodeDrawer(targetNode);
+      this.$nextTick(() => {
+        const refVal = this.$refs['skillNode_' + targetNode.id];
+        const el = Array.isArray(refVal) ? refVal[0] : refVal;
+        if (el && el.scrollIntoView) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+        }
+      });
+    },
+    goProblem(problemId, trainingId, nodeId) {
+      const resolvedNodeId = nodeId != null ? nodeId : this.activeNode && this.activeNode.id;
+      const query = resolvedNodeId ? { guideNode: String(resolvedNodeId) } : undefined;
       if (trainingId && this.isAuthenticated) {
         this.$router.push({
           name: 'TrainingProblemDetails',
           params: { trainingID: trainingId, problemID: problemId },
+          query,
         });
       } else {
         this.$router.push({
           name: 'ProblemDetails',
           params: { problemID: problemId },
+          query,
         });
       }
     },

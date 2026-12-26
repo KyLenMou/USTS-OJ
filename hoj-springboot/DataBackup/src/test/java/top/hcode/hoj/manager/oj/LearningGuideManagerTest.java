@@ -84,6 +84,7 @@ class LearningGuideManagerTest {
         ReflectionTestUtils.setField(adminManager, "learningStageEntityService", stageService);
         ReflectionTestUtils.setField(adminManager, "learningNodeEntityService", nodeService);
         ReflectionTestUtils.setField(adminManager, "trainingEntityService", trainingService);
+        ReflectionTestUtils.setField(adminManager, "problemEntityService", problemService);
 
         stage1 = new LearningStage().setId(1L).setCode("Stage 1").setTitle("语法入门").setTargetLevel("starter").setSortOrder(1).setStatus(true);
         stage2 = new LearningStage().setId(2L).setCode("Stage 2").setTitle("基础算法").setTargetLevel("algo").setSortOrder(2).setStatus(true);
@@ -333,6 +334,32 @@ class LearningGuideManagerTest {
         when(trainingService.getById(202L)).thenReturn(new Training().setId(202L).setAuth("Public").setStatus(true).setIsGroup(true));
         assertThrows(StatusFailException.class, () -> adminManager.addNode(
                 new LearningNode().setStageId(1L).setTitle("X").setTrainingId(202L)));
+
+        // 拒绝绑定不存在的题号、私有题号与团队内部题号，允许合法公开题号并在后台列表返回题目元数据
+        when(problemService.list(any())).thenReturn(Collections.singletonList(p1001));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X").setProblemIds("1001,9999")));
+
+        Problem privateProb = new Problem().setId(5001L).setProblemId("5001").setTitle("私有题").setAuth(2).setIsGroup(false);
+        when(problemService.list(any())).thenReturn(Collections.singletonList(privateProb));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X").setProblemIds("5001")));
+
+        Problem groupProb = new Problem().setId(5002L).setProblemId("5002").setTitle("团队题").setAuth(1).setIsGroup(true);
+        when(problemService.list(any())).thenReturn(Collections.singletonList(groupProb));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X").setProblemIds("5002")));
+
+        when(problemService.list(any())).thenReturn(Arrays.asList(p1001, p1002));
+        when(nodeService.save(any())).thenReturn(true);
+        LearningNode savedNode = adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("合法公开绑题").setProblemIds("1001, 1002, 1001"));
+        assertEquals("1001,1002", savedNode.getProblemIds());
+
+        when(problemService.list(any())).thenReturn(Arrays.asList(p2001, p2002));
+        List<LearningGuideVO.AdminStageVO> adminList = adminManager.getAdminLearningGuideList();
+        assertEquals("有序数组查找", adminList.get(1).getProblemMap().get("2001").getTitle());
+        assertEquals(1, adminList.get(1).getProblemMap().get("2001").getDifficulty());
 
         // 拒绝非数组 docLinks 以及 javascript: / 协议相对 // 恶意链接
         assertThrows(StatusFailException.class, () -> adminManager.addNode(

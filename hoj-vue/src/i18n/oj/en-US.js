@@ -865,5 +865,12 @@ export const m = {
   Guide_Frontier_How_Title: 'How to keep progressing?',
   Guide_Frontier_How_Step1: '1. Filter problems in the OJ Problem Bank by "{tag}" tags and higher difficulty tiers;',
   Guide_Frontier_How_Step2: '2. Combine ACM / OI contests with OI Wiki references to deepen your problem-solving network.',
-  Guide_Frontier_Go_Problems: 'Explore Problem Bank →'
+  Guide_Frontier_Go_Problems: 'Explore Problem Bank →',
+  Guide_Bar_Lit: '✓ Lit',
+  Guide_Bar_Just_Lit: '🎉 Skill Just Lit!',
+  Guide_Bar_Just_Lit_Toast: 'Awesome! Skill "{title}" is now lit — return to the skill tree to check newly unlocked branches',
+  Guide_Bar_Progress: 'Threshold {ac}/{need}',
+  Guide_Bar_Prev: 'Prev',
+  Guide_Bar_Next: 'Next',
+  Guide_Bar_Next_Unsolved: 'Next Unsolved ({pid}) →'
 }

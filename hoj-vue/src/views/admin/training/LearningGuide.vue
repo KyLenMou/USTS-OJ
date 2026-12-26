@@ -94,13 +94,40 @@
                 <span v-else class="muted">{{ $t('m.Admin_Guide_No_Prereq') }}</span>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('m.Admin_Guide_Col_Binding')" min-width="180">
+            <el-table-column :label="$t('m.Admin_Guide_Col_Binding')" min-width="210">
               <template slot-scope="{ row }">
-                <el-tag v-if="row.trainingId" size="mini" style="margin-right: 6px">
+                <el-tag v-if="row.trainingId" size="mini" style="margin: 2px 6px 2px 0">
                   {{ $t('m.Admin_Guide_Training_Badge', { id: row.trainingId }) }}
                 </el-tag>
-                <span v-if="row.problemIds" class="mono-text">{{ row.problemIds }}</span>
-                <span v-if="!row.trainingId && !row.problemIds" class="muted">
+                <template v-if="parseStringCsvIds(row.problemIds).length > 0">
+                  <el-tooltip
+                    v-for="pid in parseStringCsvIds(row.problemIds).slice(0, 4)"
+                    :key="pid"
+                    effect="dark"
+                    placement="top"
+                    :content="formatBoundProblemTooltip(pid)"
+                  >
+                    <el-tag
+                      size="mini"
+                      type="info"
+                      effect="plain"
+                      class="mono-text"
+                      style="margin: 2px 4px 2px 0; cursor: default"
+                    >
+                      {{ pid }}
+                    </el-tag>
+                  </el-tooltip>
+                  <el-tag
+                    v-if="parseStringCsvIds(row.problemIds).length > 4"
+                    size="mini"
+                    type="info"
+                    effect="plain"
+                    style="margin: 2px 0"
+                  >
+                    +{{ parseStringCsvIds(row.problemIds).length - 4 }}
+                  </el-tag>
+                </template>
+                <span v-if="!row.trainingId && parseStringCsvIds(row.problemIds).length === 0" class="muted">
                   {{ $t('m.Admin_Guide_Unbound') }}
                 </span>
               </template>
@@ -292,11 +319,107 @@
         </el-form-item>
 
         <el-form-item :label="$t('m.Admin_Guide_Bind_Problem_Ids')">
-          <el-input
-            v-model="nodeForm.problemIds"
-            maxlength="1000"
-            :placeholder="$t('m.Admin_Guide_Bind_Problem_Ph')"
-          ></el-input>
+          <div class="problem-picker-bar">
+            <el-select
+              v-model="pickingProblemId"
+              filterable
+              remote
+              clearable
+              :remote-method="searchPublicProblems"
+              :loading="problemLoading"
+              :placeholder="$t('m.Admin_Guide_Search_Problem_Ph')"
+              class="problem-search-select"
+              @focus="handleProblemSelectFocus"
+              @change="handlePickProblem"
+            >
+              <el-option
+                v-for="prob in problemOptions"
+                :key="prob.problemId"
+                :label="formatProblemOptionLabel(prob)"
+                :value="prob.problemId"
+                :disabled="nodeProblemIdList.includes(prob.problemId)"
+              >
+                <div class="problem-option-row">
+                  <span class="problem-option-main">
+                    <strong class="mono-text">[{{ prob.problemId }}]</strong>
+                    <span>{{ prob.title }}</span>
+                  </span>
+                  <el-tag
+                    v-if="getProblemLevel(prob.difficulty)"
+                    size="mini"
+                    effect="dark"
+                    :style="problemLevelStyle(prob.difficulty)"
+                  >
+                    {{ getProblemLevelName(prob.difficulty) }}
+                  </el-tag>
+                </div>
+              </el-option>
+            </el-select>
+            <el-input
+              v-model="batchProblemInput"
+              :placeholder="$t('m.Admin_Guide_Batch_Problem_Ph')"
+              class="problem-batch-input"
+              @keyup.enter.native="appendBatchProblems"
+            >
+              <el-button slot="append" @click="appendBatchProblems">
+                {{ $t('m.Admin_Guide_Batch_Add_Btn') }}
+              </el-button>
+            </el-input>
+          </div>
+
+          <div v-if="nodeProblemIdList.length > 0" class="bound-problem-list">
+            <div
+              v-for="(pid, idx) in nodeProblemIdList"
+              :key="pid"
+              class="bound-problem-row"
+            >
+              <div class="bound-problem-left">
+                <span class="bound-problem-idx">#{{ idx + 1 }}</span>
+                <span class="bound-problem-pid mono-text">{{ pid }}</span>
+                <span
+                  class="bound-problem-title"
+                  :class="{ muted: !knownProblemMap[pid] }"
+                >
+                  {{
+                    knownProblemMap[pid]
+                      ? knownProblemMap[pid].title
+                      : $t('m.Admin_Guide_Problem_Pending_Verify')
+                  }}
+                </span>
+              </div>
+              <div class="bound-problem-right">
+                <el-tag
+                  v-if="knownProblemMap[pid] && getProblemLevel(knownProblemMap[pid].difficulty)"
+                  size="mini"
+                  effect="dark"
+                  :style="problemLevelStyle(knownProblemMap[pid].difficulty)"
+                >
+                  {{ getProblemLevelName(knownProblemMap[pid].difficulty) }}
+                </el-tag>
+                <el-button
+                  type="text"
+                  size="mini"
+                  icon="el-icon-top"
+                  :disabled="idx === 0"
+                  @click="moveBoundProblem(idx, -1)"
+                ></el-button>
+                <el-button
+                  type="text"
+                  size="mini"
+                  icon="el-icon-bottom"
+                  :disabled="idx === nodeProblemIdList.length - 1"
+                  @click="moveBoundProblem(idx, 1)"
+                ></el-button>
+                <el-button
+                  type="text"
+                  size="mini"
+                  icon="el-icon-close"
+                  style="color: #f56c6c"
+                  @click="removeBoundProblem(idx)"
+                ></el-button>
+              </div>
+            </div>
+          </div>
         </el-form-item>
 
         <el-row :gutter="12">
@@ -410,13 +533,19 @@ export default {
       loading: false,
       saving: false,
       trainingLoading: false,
+      problemLoading: false,
       stageList: [],
       trainingOptions: [],
+      problemOptions: [],
+      knownProblemMap: {},
       tagOptions: [],
       stageDialogVisible: false,
       stageForm: {},
       nodeDialogVisible: false,
       nodeForm: {},
+      nodeProblemIdList: [],
+      pickingProblemId: '',
+      batchProblemInput: '',
       nodeTagIdList: [],
       nodePrereqIdList: [],
       activeTemplateTab: 'cpp',
@@ -528,7 +657,18 @@ export default {
       this.loading = true;
       api.admin_getLearningGuideList().then(
         (res) => {
-          this.stageList = res.data.data || [];
+          const list = res.data.data || [];
+          this.stageList = list;
+          const nextMap = Object.assign({}, this.knownProblemMap);
+          list.forEach((item) => {
+            const pmap = item && item.problemMap;
+            if (pmap) {
+              Object.keys(pmap).forEach((pid) => {
+                if (pmap[pid]) nextMap[pid] = pmap[pid];
+              });
+            }
+          });
+          this.knownProblemMap = nextMap;
           this.loading = false;
         },
         () => {
@@ -538,12 +678,141 @@ export default {
     },
     loadAuxOptions() {
       this.searchTrainings('');
+      this.searchPublicProblems('');
       api.admin_getAllProblemTagList('ALL').then(
         (res) => {
           this.tagOptions = res.data.data || [];
         },
         () => {}
       );
+    },
+    searchPublicProblems(keyword) {
+      this.problemLoading = true;
+      api
+        .admin_getProblemList({
+          limit: 40,
+          currentPage: 1,
+          keyword: keyword || '',
+          auth: 1,
+          oj: 'All',
+        })
+        .then(
+          (res) => {
+            const data = res.data.data;
+            const records = (data && data.records ? data.records : []).filter(
+              (p) => p && p.problemId && p.auth === 1 && !p.isGroup
+            );
+            this.problemOptions = records;
+            if (records.length > 0) {
+              const nextMap = Object.assign({}, this.knownProblemMap);
+              records.forEach((p) => {
+                nextMap[p.problemId] = {
+                  id: p.id,
+                  problemId: p.problemId,
+                  title: p.title,
+                  difficulty: p.difficulty,
+                };
+              });
+              this.knownProblemMap = nextMap;
+            }
+            this.problemLoading = false;
+          },
+          () => {
+            this.problemLoading = false;
+          }
+        );
+    },
+    handleProblemSelectFocus() {
+      if (!this.problemOptions || this.problemOptions.length === 0) {
+        this.searchPublicProblems('');
+      }
+    },
+    handlePickProblem(problemId) {
+      if (!problemId) return;
+      if (!this.nodeProblemIdList.includes(problemId)) {
+        this.nodeProblemIdList.push(problemId);
+      }
+      this.pickingProblemId = '';
+    },
+    appendBatchProblems() {
+      const ids = this.parseStringCsvIds(this.batchProblemInput);
+      if (ids.length === 0) {
+        this.batchProblemInput = '';
+        return;
+      }
+      const unknownIds = [];
+      ids.forEach((pid) => {
+        if (!this.nodeProblemIdList.includes(pid)) {
+          this.nodeProblemIdList.push(pid);
+        }
+        if (!this.knownProblemMap[pid]) {
+          unknownIds.push(pid);
+        }
+      });
+      this.batchProblemInput = '';
+      unknownIds.slice(0, 5).forEach((pid) => {
+        api
+          .admin_getProblemList({
+            limit: 10,
+            currentPage: 1,
+            keyword: pid,
+            auth: 1,
+            oj: 'All',
+          })
+          .then(
+            (res) => {
+              const records = (res.data.data && res.data.data.records) || [];
+              const exact = records.find(
+                (p) => p && p.problemId === pid && p.auth === 1 && !p.isGroup
+              );
+              if (exact) {
+                this.$set(this.knownProblemMap, pid, {
+                  id: exact.id,
+                  problemId: exact.problemId,
+                  title: exact.title,
+                  difficulty: exact.difficulty,
+                });
+              }
+            },
+            () => {}
+          );
+      });
+    },
+    moveBoundProblem(index, delta) {
+      const target = index + delta;
+      if (target < 0 || target >= this.nodeProblemIdList.length) return;
+      const list = this.nodeProblemIdList.slice();
+      const tmp = list[index];
+      list[index] = list[target];
+      list[target] = tmp;
+      this.nodeProblemIdList = list;
+    },
+    removeBoundProblem(index) {
+      this.nodeProblemIdList.splice(index, 1);
+    },
+    formatProblemOptionLabel(prob) {
+      return `[${prob.problemId}] ${prob.title || ''}`;
+    },
+    formatBoundProblemTooltip(pid) {
+      const meta = this.knownProblemMap[pid];
+      return meta && meta.title ? `${pid} · ${meta.title}` : pid;
+    },
+    getProblemLevel(diff) {
+      return diff != null ? PROBLEM_LEVEL[String(diff)] || null : null;
+    },
+    getProblemLevelName(diff) {
+      const level = this.getProblemLevel(diff);
+      if (!level) return '';
+      return level.name[this.webLanguage] || level.name['zh-CN'];
+    },
+    problemLevelStyle(diff) {
+      const level = this.getProblemLevel(diff);
+      const color = level ? level.color : '#909399';
+      return {
+        backgroundColor: color,
+        borderColor: color,
+        color: '#fff',
+      };
     },
     searchTrainings(keyword) {
       this.trainingLoading = true;
@@ -655,8 +924,11 @@ export default {
     },
     openNodeDialog(stageId, node) {
       this.activeTemplateTab = 'cpp';
+      this.pickingProblemId = '';
+      this.batchProblemInput = '';
       if (node) {
         this.nodeForm = Object.assign({}, node);
+        this.nodeProblemIdList = this.parseStringCsvIds(node.problemIds);
         this.nodeTagIdList = this.parseCsvIds(node.tagIds);
         // 自动剔除已被删除的悬空前置节点 ID
         this.nodePrereqIdList = this.parseCsvIds(node.prerequisiteIds).filter(
@@ -683,6 +955,7 @@ export default {
           sortOrder: 0,
           status: true,
         };
+        this.nodeProblemIdList = [];
         this.nodeTagIdList = [];
         this.nodePrereqIdList = [];
       }
@@ -713,8 +986,17 @@ export default {
       }
     },
     saveNode() {
+      if (this.batchProblemInput && this.batchProblemInput.trim()) {
+        this.appendBatchProblems();
+      }
       if (!this.validateDocLinksJson(this.nodeForm.docLinks)) {
         myMessage.error(this.$i18n.t('m.Admin_Guide_Doc_Json_Invalid'));
+        return;
+      }
+      const cleanProblems = Array.from(new Set(this.nodeProblemIdList));
+      const problemCsv = cleanProblems.join(',');
+      if (problemCsv.length > 1000) {
+        myMessage.error(this.$i18n.t('m.Admin_Guide_Problem_Len_Invalid'));
         return;
       }
       const cleanPrereqs = Array.from(new Set(this.nodePrereqIdList)).filter(
@@ -723,6 +1005,7 @@ export default {
       const cleanTags = Array.from(new Set(this.nodeTagIdList));
       const payload = Object.assign({}, this.nodeForm, {
         trainingId: this.nodeForm.trainingId || null,
+        problemIds: problemCsv,
         tagIds: cleanTags.join(','),
         prerequisiteIds: cleanPrereqs.join(','),
       });
@@ -758,6 +1041,21 @@ export default {
           );
         })
         .catch(() => {});
+    },
+    parseStringCsvIds(csv) {
+      if (!csv) return [];
+      const res = [];
+      const seen = new Set();
+      String(csv)
+        .split(/[,，\s]+/)
+        .forEach((part) => {
+          const trimmed = part.trim();
+          if (trimmed && !seen.has(trimmed)) {
+            seen.add(trimmed);
+            res.push(trimmed);
+          }
+        });
+      return res;
     },
     parseCsvIds(csv) {
       if (!csv) return [];
@@ -820,5 +1118,83 @@ export default {
 .muted {
   font-size: 12px;
   color: #909399;
+}
+.problem-picker-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.problem-search-select {
+  flex: 1;
+  min-width: 240px;
+}
+.problem-batch-input {
+  width: 240px;
+}
+.problem-option-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.problem-option-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bound-problem-list {
+  margin-top: 8px;
+  border: 1px solid #ebeef5;
+  border-radius: 4px;
+  max-height: 185px;
+  overflow-y: auto;
+  background: #fafbfc;
+}
+.bound-problem-row {
+  padding: 4px 10px;
+  border-bottom: 1px solid #f0f2f5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  line-height: 1.6;
+}
+.bound-problem-row:last-child {
+  border-bottom: none;
+}
+.bound-problem-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.bound-problem-idx {
+  font-size: 12px;
+  color: #909399;
+  width: 22px;
+  flex-shrink: 0;
+}
+.bound-problem-pid {
+  color: #409eff;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.bound-problem-title {
+  font-size: 12.5px;
+  color: #303133;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bound-problem-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 </style>

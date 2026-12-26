@@ -868,5 +868,12 @@ export const m = {
   Guide_Frontier_How_Title: '如何继续进阶？',
   Guide_Frontier_How_Step1: '1. 在站内题库按「{tag}」相关标签与「困难 / 挑战 / 巅峰」难度自由刷题；',
   Guide_Frontier_How_Step2: '2. 结合 ACM / OI 实战比赛与 OI Wiki 专题文档，从真实赛题中总结属于自己的知识网络。',
-  Guide_Frontier_Go_Problems: '前往题库自由探索 →'
+  Guide_Frontier_Go_Problems: '前往题库自由探索 →',
+  Guide_Bar_Lit: '✓ 已点亮',
+  Guide_Bar_Just_Lit: '🎉 刚刚点亮该技能！',
+  Guide_Bar_Just_Lit_Toast: '恭喜！你已点亮技能「{title}」，可返回技能树查看新解锁分支',
+  Guide_Bar_Progress: '过关进度 {ac}/{need}',
+  Guide_Bar_Prev: '上一题',
+  Guide_Bar_Next: '下一题',
+  Guide_Bar_Next_Unsolved: '攻克下一未过题 ({pid}) →'
 }

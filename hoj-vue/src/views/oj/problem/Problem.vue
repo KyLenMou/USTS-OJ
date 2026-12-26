@@ -1,6 +1,77 @@
 <template>
   <div :class="bodyClass">
     <div id="problem-main">
+      <!-- 技能树学习上下文导航条 -->
+      <div
+        v-if="guideContextNode"
+        id="guide-node-bar"
+        class="guide-node-bar"
+        :class="{ 'is-node-done': guideContextNode.userStatus === 'done' }"
+      >
+        <div class="guide-bar-left">
+          <span class="guide-bar-back" @click="returnToSkillTree">
+            <i class="el-icon-back"></i> {{ $t('m.Guide_Skill_Tree_Tag') }}
+          </span>
+          <span class="guide-bar-sep">/</span>
+          <strong class="guide-bar-title">{{ guideContextNode.title }}</strong>
+          <el-tag
+            v-if="guideContextNode.userStatus === 'done'"
+            size="mini"
+            type="success"
+            effect="dark"
+          >
+            {{ guideJustLit ? $t('m.Guide_Bar_Just_Lit') : $t('m.Guide_Bar_Lit') }}
+          </el-tag>
+          <el-tag v-else-if="guideRequiredCount > 0" size="mini" effect="plain">
+            {{
+              $t('m.Guide_Bar_Progress', {
+                ac: guideNodeProgressAc,
+                need: guideRequiredCount,
+              })
+            }}
+          </el-tag>
+          <span v-if="guideCurrentIndex >= 0" class="guide-bar-pos">
+            #{{ guideCurrentIndex + 1 }}/{{ guideProblemList.length }}
+          </span>
+        </div>
+
+        <div class="guide-bar-right">
+          <el-button-group v-if="guideProblemList.length > 1">
+            <el-button
+              size="mini"
+              icon="el-icon-arrow-left"
+              :disabled="!guidePrevProblem"
+              @click="goGuideProblem(guidePrevProblem)"
+            >
+              {{ $t('m.Guide_Bar_Prev') }}
+            </el-button>
+            <el-button
+              size="mini"
+              :disabled="!guideNextProblem"
+              @click="goGuideProblem(guideNextProblem)"
+            >
+              {{ $t('m.Guide_Bar_Next') }} <i class="el-icon-arrow-right el-icon--right"></i>
+            </el-button>
+          </el-button-group>
+          <el-button
+            v-if="isCurrentProblemAc && guideNextUnsolvedProblem"
+            type="primary"
+            size="mini"
+            @click="goGuideProblem(guideNextUnsolvedProblem)"
+          >
+            {{ $t('m.Guide_Bar_Next_Unsolved', { pid: guideNextUnsolvedProblem.problemId }) }}
+          </el-button>
+          <el-button
+            :type="guideJustLit ? 'success' : 'primary'"
+            plain
+            size="mini"
+            @click="returnToSkillTree"
+          >
+            {{ $t('m.Guide_Skill_Return_Tree') }}
+          </el-button>
+        </div>
+      </div>
+
       <!--problem main-->
       <el-row class="problem-box" 
         :id="'problem-box' + '-' + $route.name">
@@ -932,6 +1003,9 @@ export default {
       openTestCaseDrawer: false,
       openFocusMode: false,
       showProblemHorizontalMenu: false,
+      guideNodeId: null,
+      guideContextNode: null,
+      guideJustLit: false,
     };
   },
   created() {
@@ -1202,6 +1276,10 @@ export default {
           let footerMenuHeight = document.getElementById("problem-footer").offsetHeight;
           problemLeftHight = problemLeftHight - footerMenuHeight;
         }
+        let guideBarEl = document.getElementById("guide-node-bar");
+        if (guideBarEl) {
+          problemLeftHight = problemLeftHight - (guideBarEl.offsetHeight + 8);
+        }
         let jsRHeaderHeight =
           document.getElementById("js-right-header").offsetHeight;
         let jsRBottomHeight =
@@ -1260,21 +1338,16 @@ export default {
       } catch (e) {
       }
     },
-    init() {
+    init(fromSubmission = false) {
       if(this.$route.name === "ContestFullProblemDetails"){
         this.$store.dispatch('getContest');
       }
       this.openFocusMode = utils.isFocusModePage(this.$route.name);
-      if (this.$route.params.contestID) {
-        this.contestID = this.$route.params.contestID;
-      }
-      if (this.$route.params.groupID) {
-        this.groupID = this.$route.params.groupID;
-      }
+      this.contestID = this.$route.params.contestID || 0;
+      this.groupID = this.$route.params.groupID || null;
       this.problemID = this.$route.params.problemID;
-      if (this.$route.params.trainingID) {
-        this.trainingID = this.$route.params.trainingID;
-      }
+      this.trainingID = this.$route.params.trainingID || null;
+      this.loadGuideContext(fromSubmission);
       let func =
         this.$route.name === "ContestProblemDetails" ||
         this.$route.name === "ContestFullProblemDetails"
@@ -1539,7 +1612,7 @@ export default {
                 this.submitting = false;
                 this.submitted = false;
                 clearTimeout(this.refreshStatus);
-                this.init();
+                this.init(true);
                 if(this.showProblemHorizontalMenu){
                   this.$refs.problemHorizontalMenu.getFullScreenProblemList();
                 }
@@ -1741,6 +1814,81 @@ export default {
           problemID: this.problemID,
           groupID: this.groupID,
         },
+        query: this.$route.query,
+      });
+    },
+    loadGuideContext(fromSubmission = false) {
+      const rawId = Number(this.$route.query && this.$route.query.guideNode);
+      if (this.contestID || this.groupID || Number.isNaN(rawId) || rawId <= 0) {
+        const hadBar = Boolean(this.guideContextNode);
+        this.guideNodeId = null;
+        this.guideContextNode = null;
+        this.guideJustLit = false;
+        if (hadBar) {
+          this.$nextTick(() => this.resizeWatchHeight());
+        }
+        return;
+      }
+      if (this.guideNodeId !== rawId) {
+        this.guideJustLit = false;
+        this.guideNodeId = rawId;
+      }
+      const wasDone = Boolean(
+        this.guideContextNode && this.guideContextNode.userStatus === "done"
+      );
+      api.getLearningGuide().then(
+        (res) => {
+          if (Number(this.$route.query && this.$route.query.guideNode) !== rawId) {
+            return;
+          }
+          const data = (res && res.data && res.data.data) || {};
+          let found = null;
+          (data.stages || []).some((stage) => {
+            const match = (stage.nodes || []).find((n) => n && n.id === rawId);
+            if (match) {
+              found = match;
+              return true;
+            }
+            return false;
+          });
+          this.guideContextNode = found;
+          if (fromSubmission && found && !wasDone && found.userStatus === "done") {
+            this.guideJustLit = true;
+            myMessage.success(
+              this.$i18n.t("m.Guide_Bar_Just_Lit_Toast", { title: found.title })
+            );
+          }
+          this.$nextTick(() => this.resizeWatchHeight());
+        },
+        () => {}
+      );
+    },
+    goGuideProblem(prob) {
+      if (!prob || !this.guideNodeId) return;
+      const query = { guideNode: String(this.guideNodeId) };
+      if (prob.trainingId && this.isAuthenticated) {
+        const targetRoute =
+          this.$route.name === "TrainingFullProblemDetails"
+            ? "TrainingFullProblemDetails"
+            : "TrainingProblemDetails";
+        this.$router.push({
+          name: targetRoute,
+          params: { trainingID: prob.trainingId, problemID: prob.problemId },
+          query,
+        });
+      } else {
+        this.$router.push({
+          name: "ProblemDetails",
+          params: { problemID: prob.problemId },
+          query,
+        });
+      }
+    },
+    returnToSkillTree() {
+      const query = this.guideNodeId ? { node: String(this.guideNodeId) } : undefined;
+      this.$router.push({
+        path: "/learning",
+        query,
       });
     },
     beforeLeaveDo(cid){
@@ -1841,6 +1989,67 @@ export default {
       } else {
         return "public";
       }
+    },
+    guideProblemList() {
+      return (this.guideContextNode && this.guideContextNode.problems) || [];
+    },
+    guideCurrentIndex() {
+      if (!this.problemID || this.guideProblemList.length === 0) return -1;
+      return this.guideProblemList.findIndex(
+        (p) => String(p.problemId) === String(this.problemID)
+      );
+    },
+    guidePrevProblem() {
+      return this.guideCurrentIndex > 0
+        ? this.guideProblemList[this.guideCurrentIndex - 1]
+        : null;
+    },
+    guideNextProblem() {
+      return this.guideCurrentIndex >= 0 &&
+        this.guideCurrentIndex < this.guideProblemList.length - 1
+        ? this.guideProblemList[this.guideCurrentIndex + 1]
+        : null;
+    },
+    guideNextUnsolvedProblem() {
+      const len = this.guideProblemList.length;
+      if (len === 0) return null;
+      const start = this.guideCurrentIndex >= 0 ? this.guideCurrentIndex + 1 : 0;
+      for (let offset = 0; offset < len; offset++) {
+        const candidate = this.guideProblemList[(start + offset) % len];
+        if (
+          candidate &&
+          String(candidate.problemId) !== String(this.problemID) &&
+          candidate.userStatus !== "ac"
+        ) {
+          return candidate;
+        }
+      }
+      return null;
+    },
+    guideRequiredCount() {
+      if (!this.guideContextNode) return 0;
+      if (
+        typeof this.guideContextNode.requiredCount === "number" &&
+        this.guideContextNode.requiredCount >= 0
+      ) {
+        return this.guideContextNode.requiredCount;
+      }
+      return this.guideContextNode.totalCount || 0;
+    },
+    guideNodeProgressAc() {
+      if (!this.guideContextNode) return 0;
+      if (this.guideContextNode.totalCount > 0) {
+        return this.guideContextNode.acCount || 0;
+      }
+      return this.guideContextNode.tagAcCount || 0;
+    },
+    isCurrentProblemAc() {
+      return (
+        this.problemData.myStatus === 0 ||
+        this.result.status === 0 ||
+        (this.guideCurrentIndex >= 0 &&
+          this.guideProblemList[this.guideCurrentIndex].userStatus === "ac")
+      );
     },
   },
   beforeRouteLeave(to, from, next) {
@@ -2182,5 +2391,54 @@ a {
   background-color: #67c23a;
   border-color: #67c23a;
   color: #fff;
+}
+.guide-node-bar {
+  margin-bottom: 8px;
+  padding: 7px 14px;
+  border-radius: 6px;
+  border: 1px solid #d9ecff;
+  background: linear-gradient(90deg, #f4f9ff 0%, #ffffff 100%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 13px;
+}
+.guide-node-bar.is-node-done {
+  border-color: #c2e7b0;
+  background: linear-gradient(90deg, #f2fbf5 0%, #ffffff 100%);
+}
+.guide-bar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.guide-bar-back {
+  color: #409eff;
+  cursor: pointer;
+  font-weight: 500;
+}
+.guide-bar-back:hover {
+  text-decoration: underline;
+}
+.guide-bar-sep {
+  color: #c0c4cc;
+}
+.guide-bar-title {
+  color: #303133;
+}
+.guide-bar-pos {
+  font-size: 12px;
+  color: #909399;
+  font-family: Consolas, Menlo, monospace;
+}
+.guide-bar-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 </style>
