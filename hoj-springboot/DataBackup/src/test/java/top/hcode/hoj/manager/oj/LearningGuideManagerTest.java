@@ -1,0 +1,522 @@
+package top.hcode.hoj.manager.oj;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
+import top.hcode.hoj.common.exception.StatusFailException;
+import top.hcode.hoj.dao.guide.LearningNodeEntityService;
+import top.hcode.hoj.dao.guide.LearningStageEntityService;
+import top.hcode.hoj.dao.judge.JudgeEntityService;
+import top.hcode.hoj.dao.problem.ProblemEntityService;
+import top.hcode.hoj.dao.problem.ProblemTagEntityService;
+import top.hcode.hoj.dao.training.TrainingEntityService;
+import top.hcode.hoj.dao.training.TrainingProblemEntityService;
+import top.hcode.hoj.dao.user.UserAcproblemEntityService;
+import top.hcode.hoj.manager.admin.training.AdminLearningGuideManager;
+import top.hcode.hoj.pojo.entity.guide.LearningNode;
+import top.hcode.hoj.pojo.entity.guide.LearningStage;
+import top.hcode.hoj.pojo.entity.judge.Judge;
+import top.hcode.hoj.pojo.entity.problem.Problem;
+import top.hcode.hoj.pojo.entity.problem.ProblemTag;
+import top.hcode.hoj.pojo.entity.training.Training;
+import top.hcode.hoj.pojo.entity.training.TrainingProblem;
+import top.hcode.hoj.pojo.entity.user.UserAcproblem;
+import top.hcode.hoj.pojo.vo.LearningGuideVO;
+import top.hcode.hoj.shiro.AccountProfile;
+import top.hcode.hoj.validator.TrainingValidator;
+
+import java.util.*;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
+
+class LearningGuideManagerTest {
+
+    private LearningGuideManager manager;
+    private AdminLearningGuideManager adminManager;
+
+    private LearningStageEntityService stageService;
+    private LearningNodeEntityService nodeService;
+    private TrainingEntityService trainingService;
+    private TrainingProblemEntityService trainingProblemService;
+    private ProblemEntityService problemService;
+    private ProblemTagEntityService problemTagService;
+    private UserAcproblemEntityService acService;
+    private JudgeEntityService judgeService;
+
+    private LearningStage stage1;
+    private LearningStage stage2;
+    private LearningNode node1;
+    private LearningNode node2;
+    private Problem p1001;
+    private Problem p1002;
+    private Problem p2001;
+    private Problem p2002;
+
+    @BeforeEach
+    void setUp() {
+        manager = new LearningGuideManager();
+        adminManager = new AdminLearningGuideManager();
+
+        stageService = mock(LearningStageEntityService.class);
+        nodeService = mock(LearningNodeEntityService.class);
+        trainingService = mock(TrainingEntityService.class);
+        trainingProblemService = mock(TrainingProblemEntityService.class);
+        problemService = mock(ProblemEntityService.class);
+        problemTagService = mock(ProblemTagEntityService.class);
+        acService = mock(UserAcproblemEntityService.class);
+        judgeService = mock(JudgeEntityService.class);
+
+        ReflectionTestUtils.setField(manager, "learningStageEntityService", stageService);
+        ReflectionTestUtils.setField(manager, "learningNodeEntityService", nodeService);
+        ReflectionTestUtils.setField(manager, "trainingEntityService", trainingService);
+        ReflectionTestUtils.setField(manager, "trainingProblemEntityService", trainingProblemService);
+        ReflectionTestUtils.setField(manager, "problemEntityService", problemService);
+        ReflectionTestUtils.setField(manager, "problemTagEntityService", problemTagService);
+        ReflectionTestUtils.setField(manager, "userAcproblemEntityService", acService);
+        ReflectionTestUtils.setField(manager, "judgeEntityService", judgeService);
+
+        ReflectionTestUtils.setField(adminManager, "learningStageEntityService", stageService);
+        ReflectionTestUtils.setField(adminManager, "learningNodeEntityService", nodeService);
+        ReflectionTestUtils.setField(adminManager, "trainingEntityService", trainingService);
+        ReflectionTestUtils.setField(adminManager, "problemEntityService", problemService);
+
+        stage1 = new LearningStage().setId(1L).setCode("Stage 1").setTitle("语法入门").setTargetLevel("starter").setSortOrder(1).setStatus(true);
+        stage2 = new LearningStage().setId(2L).setCode("Stage 2").setTitle("基础算法").setTargetLevel("algo").setSortOrder(2).setStatus(true);
+
+        node1 = new LearningNode().setId(11L).setStageId(1L).setTitle("基础 I/O").setTrainingId(101L)
+                .setTagIds("10").setPassThreshold(75).setTagMasteryTarget(3).setSortOrder(1).setStatus(true);
+        node2 = new LearningNode().setId(12L).setStageId(2L).setTitle("二分查找").setProblemIds("2001,2002")
+                .setTagIds("20").setPassThreshold(75).setTagMasteryTarget(3).setSortOrder(1).setStatus(true);
+
+        p1001 = new Problem().setId(1001L).setProblemId("1001").setTitle("A+B").setDifficulty(0).setAuth(1).setIsGroup(false);
+        p1002 = new Problem().setId(1002L).setProblemId("1002").setTitle("EOF A+B").setDifficulty(0).setAuth(1).setIsGroup(false);
+        p2001 = new Problem().setId(2001L).setProblemId("2001").setTitle("有序数组查找").setDifficulty(1).setAuth(1).setIsGroup(false);
+        p2002 = new Problem().setId(2002L).setProblemId("2002").setTitle("砍树").setDifficulty(2).setAuth(1).setIsGroup(false);
+
+        when(stageService.list(any())).thenReturn(Arrays.asList(stage1, stage2));
+        when(nodeService.list(any())).thenReturn(Arrays.asList(node1, node2));
+        when(trainingService.list(any())).thenReturn(Collections.singletonList(
+                new Training().setId(101L).setStatus(true).setAuth("Public").setIsGroup(false)));
+        when(trainingProblemService.list(any())).thenReturn(Arrays.asList(
+                new TrainingProblem().setTid(101L).setPid(1001L).setRank(1),
+                new TrainingProblem().setTid(101L).setPid(1002L).setRank(2)));
+        when(problemService.list(any()))
+                .thenReturn(Arrays.asList(p1001, p1002))
+                .thenReturn(Arrays.asList(p2001, p2002));
+    }
+
+    @Test
+    void guestGetsStagesWithZeroProgressAndNextAction() {
+        LearningGuideVO vo = manager.getLearningGuide(null, null);
+        assertFalse(vo.getAuthenticated());
+        assertEquals(0, vo.getTotalAcCount());
+        assertEquals(1L, vo.getNextAction().getStageId());
+        assertEquals("1001", vo.getNextAction().getProblemId());
+        assertEquals(101L, vo.getNextAction().getTrainingId());
+        assertEquals(2, vo.getStages().size());
+        assertEquals(2, vo.getTotalNodeCount());
+    }
+
+    @Test
+    void clearsStage1AndPrioritizesAttemptedProblemInStage2() {
+        when(acService.list(any())).thenReturn(Arrays.asList(
+                new UserAcproblem().setUid("u1").setPid(1001L),
+                new UserAcproblem().setUid("u1").setPid(1002L)
+        ));
+        when(judgeService.list(any()))
+                .thenReturn(Collections.singletonList(new Judge().setPid(2002L).setStatus(-1).setCid(0L)))
+                .thenReturn(Collections.emptyList());
+        when(problemTagService.list(any())).thenReturn(Collections.emptyList());
+
+        LearningGuideVO vo = manager.getLearningGuide("u1", "alice");
+        assertTrue(vo.getAuthenticated());
+        assertEquals(2, vo.getTotalAcCount());
+        assertEquals("done", vo.getStages().get(0).getNodes().get(0).getUserStatus());
+        assertEquals(2L, vo.getNextAction().getStageId());
+        assertEquals("2002", vo.getNextAction().getProblemId());
+        assertNull(vo.getNextAction().getTrainingId());
+        assertEquals("continue_attempted", vo.getNextAction().getReason());
+        assertEquals("doing", vo.getStages().get(1).getNodes().get(0).getUserStatus());
+    }
+
+    @Test
+    void crossSiteTagMasteryAndWeakTagDetectionWorkTogether() {
+        when(acService.list(any())).thenReturn(Arrays.asList(
+                new UserAcproblem().setUid("u2").setPid(9001L),
+                new UserAcproblem().setUid("u2").setPid(9002L),
+                new UserAcproblem().setUid("u2").setPid(9003L)
+        ));
+        when(judgeService.list(any()))
+                .thenReturn(Collections.emptyList())
+                .thenReturn(Arrays.asList(
+                        new Judge().setPid(8001L).setStatus(-1).setCid(0L),
+                        new Judge().setPid(8001L).setStatus(1).setCid(0L)
+                ));
+        when(problemTagService.list(any()))
+                .thenReturn(Arrays.asList(
+                        new ProblemTag().setPid(9001L).setTid(10L),
+                        new ProblemTag().setPid(9002L).setTid(10L),
+                        new ProblemTag().setPid(9003L).setTid(10L)
+                ))
+                .thenReturn(Collections.singletonList(
+                        new ProblemTag().setPid(8001L).setTid(20L)
+                ));
+
+        LearningGuideVO vo = manager.getLearningGuide("u2", "bob");
+        LearningGuideVO.NodeVO n1 = vo.getStages().get(0).getNodes().get(0);
+        LearningGuideVO.NodeVO n2 = vo.getStages().get(1).getNodes().get(0);
+
+        assertEquals("done", n1.getUserStatus());
+        assertTrue(n1.getMasteredByTags());
+        assertEquals(3, n1.getTagAcCount());
+        assertTrue(n2.getWeakHint());
+        assertEquals(2L, vo.getNextAction().getStageId());
+    }
+
+    @Test
+    void complementaryProblemsKeepPerProblemTrainingIdAndInvalidNodeTrainingIsCleared() {
+        // node1 同时配置公开题单 #101 (含 1001, 1002) 与补充手工题号 2001；node2 绑定了已变更为私有的题单 #999
+        node1.setProblemIds("2001").setPassThreshold(100);
+        node2.setTrainingId(999L).setProblemIds("2002");
+
+        when(trainingService.list(any())).thenReturn(Collections.singletonList(
+                new Training().setId(101L).setStatus(true).setAuth("Public").setIsGroup(false)
+        ));
+        when(problemService.list(any()))
+                .thenReturn(Arrays.asList(p1001, p1002))
+                .thenReturn(Arrays.asList(p2001, p2002));
+        when(acService.list(any())).thenReturn(Arrays.asList(
+                new UserAcproblem().setUid("u3").setPid(1001L),
+                new UserAcproblem().setUid("u3").setPid(1002L)
+        ));
+        when(judgeService.list(any())).thenReturn(Collections.emptyList());
+        when(problemTagService.list(any())).thenReturn(Collections.emptyList());
+
+        LearningGuideVO vo = manager.getLearningGuide("u3", "charlie");
+        LearningGuideVO.NodeVO n1 = vo.getStages().get(0).getNodes().get(0);
+        LearningGuideVO.NodeVO n2 = vo.getStages().get(1).getNodes().get(0);
+
+        assertEquals(101L, n1.getTrainingId());
+        assertEquals(3, n1.getProblems().size());
+        assertEquals(101L, n1.getProblems().get(0).getTrainingId());
+        assertEquals(101L, n1.getProblems().get(1).getTrainingId());
+        assertNull(n1.getProblems().get(2).getTrainingId(), "补充题号不属于题单 #101，trainingId 应为空");
+
+        // 下一道推荐题目为补充题 2001，nextAction.trainingId 必须为 null，避免前端跳入 /training/101/problem/2001
+        assertEquals("2001", vo.getNextAction().getProblemId());
+        assertNull(vo.getNextAction().getTrainingId());
+
+        // node2 绑定的私有题单 #999 应在 VO 中被清除为 null
+        assertNull(n2.getTrainingId());
+    }
+
+    @Test
+    void initTrainingSubmissionRejectsNonMemberProblemWithStatusFailInsteadOfNpe() {
+        BeforeDispatchInitManager initManager = new BeforeDispatchInitManager();
+        TrainingValidator trainingValidator = mock(TrainingValidator.class);
+        ReflectionTestUtils.setField(initManager, "trainingEntityService", trainingService);
+        ReflectionTestUtils.setField(initManager, "trainingProblemEntityService", trainingProblemService);
+        ReflectionTestUtils.setField(initManager, "trainingValidator", trainingValidator);
+
+        when(trainingService.getById(101L)).thenReturn(
+                new Training().setId(101L).setStatus(true).setAuth("Public")
+        );
+        when(trainingProblemService.getOne(any(), eq(false))).thenReturn(null);
+
+        assertThrows(StatusFailException.class, () ->
+                initManager.initTrainingSubmission(101L, "9999", new AccountProfile(), new Judge())
+        );
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void contestAndGroupSubmissionsAreIsolatedToPreventOiVerdictLeak() {
+        when(acService.list(any())).thenReturn(Collections.emptyList());
+        // 模拟封榜 OI 比赛提交 (cid = 500) 与团队提交 (gid = 300)
+        when(judgeService.list(any()))
+                .thenReturn(Arrays.asList(
+                        new Judge().setPid(1001L).setStatus(-1).setCid(500L),
+                        new Judge().setPid(1002L).setStatus(-1).setCid(0L).setGid(300L),
+                        new Judge().setPid(2001L).setStatus(-4).setCid(0L) // Cancelled 不应计为尝试
+                ))
+                .thenReturn(Arrays.asList(
+                        new Judge().setPid(8001L).setStatus(-1).setCid(500L),
+                        new Judge().setPid(8001L).setStatus(1).setCid(500L)
+                ));
+        when(problemTagService.list(any())).thenReturn(Collections.singletonList(
+                new ProblemTag().setPid(8001L).setTid(20L)
+        ));
+
+        LearningGuideVO vo = manager.getLearningGuide("u4", "contestant");
+        LearningGuideVO.NodeVO n1 = vo.getStages().get(0).getNodes().get(0);
+        LearningGuideVO.NodeVO n2 = vo.getStages().get(1).getNodes().get(0);
+
+        assertEquals("todo", n1.getProblems().get(0).getUserStatus());
+        assertEquals("todo", n1.getProblems().get(1).getUserStatus());
+        assertEquals("todo", n2.getProblems().get(0).getUserStatus());
+        assertFalse(n2.getWeakHint(), "比赛封榜期间的失败提交不得触发学习页薄弱点提醒");
+
+        ArgumentCaptor<QueryWrapper> captor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(judgeService, times(2)).list(captor.capture());
+        for (QueryWrapper qw : captor.getAllValues()) {
+            String sqlSegment = qw.getSqlSegment().toLowerCase(Locale.ROOT);
+            assertTrue(sqlSegment.contains("cid"), "judge 查询必须包含 cid = 0 条件");
+            assertTrue(sqlSegment.contains("gid is null"), "judge 查询必须包含 gid IS NULL 条件");
+        }
+    }
+
+    @Test
+    void multiTagSingleFailedSubmissionIsNotDoubleCountedForWeakHint() {
+        // node2 同时关联标签 10 与 20（且含重复 ID），题目 8001 同时带有标签 10 和 20，用户仅 WA 1 次
+        node2.setTagIds("10, 20, 10");
+        when(acService.list(any())).thenReturn(Collections.emptyList());
+        when(judgeService.list(any()))
+                .thenReturn(Collections.emptyList())
+                .thenReturn(Collections.singletonList(
+                        new Judge().setPid(8001L).setStatus(-1).setCid(0L)
+                ));
+        when(problemTagService.list(any()))
+                .thenReturn(Collections.emptyList())
+                .thenReturn(Arrays.asList(
+                        new ProblemTag().setPid(8001L).setTid(10L),
+                        new ProblemTag().setPid(8001L).setTid(20L)
+                ));
+
+        LearningGuideVO vo = manager.getLearningGuide("u5", "dave");
+        LearningGuideVO.NodeVO n2 = vo.getStages().get(1).getNodes().get(0);
+        assertFalse(n2.getWeakHint(), "单次失败提交在多标签题目上不应被重复累加误报薄弱点");
+    }
+
+    @Test
+    void disabledStageNodesAreFilteredAndEmptyFirstStageDoesNotDeadlockRecommendation() {
+        LearningStage emptyStage0 = new LearningStage()
+                .setId(10L).setCode("Stage 0").setTitle("空置热身阶段").setTargetLevel("starter").setSortOrder(0).setStatus(true);
+        // 阶段 99 已隐藏，但其下属节点 hiddenStageNode 仍处于 status=true
+        LearningNode hiddenStageNode = new LearningNode()
+                .setId(99L).setStageId(99L).setTitle("隐藏阶段子节点").setProblemIds("2001").setStatus(true);
+
+        when(stageService.list(any())).thenReturn(Arrays.asList(emptyStage0, stage1, stage2));
+        when(nodeService.list(any())).thenReturn(Arrays.asList(node1, node2, hiddenStageNode));
+
+        LearningGuideVO vo = manager.getLearningGuide(null, null);
+        assertEquals(2, vo.getTotalNodeCount(), "隐藏阶段下的子节点不应被计入路线图");
+        assertEquals(1L, vo.getNextAction().getStageId(), "空阶段不应阻塞推荐阶段推进至第一个非空阶段");
+        assertEquals("1001", vo.getNextAction().getProblemId());
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void adminValidationRejectsInvalidInputsUnsafeUrlsCyclesAndCleansUpDanglingPrerequisites() throws StatusFailException {
+        assertThrows(StatusFailException.class, () -> adminManager.addStage(new LearningStage().setCode("")));
+
+        when(stageService.save(any())).thenReturn(true);
+        LearningStage savedStage = adminManager.addStage(new LearningStage().setCode("root").setTitle("基础根基"));
+        assertEquals("starter", savedStage.getTargetLevel(), "未传 targetLevel 时应自动补齐库表默认值 starter");
+
+        when(stageService.getById(99L)).thenReturn(null);
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(new LearningNode().setStageId(99L).setTitle("X")));
+
+        when(stageService.getById(1L)).thenReturn(stage1);
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X").setPassThreshold(120)));
+
+        // 拒绝绑定私有题单与团队题单
+        when(trainingService.getById(201L)).thenReturn(new Training().setId(201L).setAuth("Private").setStatus(true).setIsGroup(false));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X").setTrainingId(201L)));
+
+        when(trainingService.getById(202L)).thenReturn(new Training().setId(202L).setAuth("Public").setStatus(true).setIsGroup(true));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X").setTrainingId(202L)));
+
+        // 拒绝绑定不存在的题号、私有题号与团队内部题号，允许合法公开题号并在后台列表返回题目元数据
+        when(problemService.list(any())).thenReturn(Collections.singletonList(p1001));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X").setProblemIds("1001,9999")));
+
+        Problem privateProb = new Problem().setId(5001L).setProblemId("5001").setTitle("私有题").setAuth(2).setIsGroup(false);
+        when(problemService.list(any())).thenReturn(Collections.singletonList(privateProb));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X").setProblemIds("5001")));
+
+        Problem groupProb = new Problem().setId(5002L).setProblemId("5002").setTitle("团队题").setAuth(1).setIsGroup(true);
+        when(problemService.list(any())).thenReturn(Collections.singletonList(groupProb));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X").setProblemIds("5002")));
+
+        when(problemService.list(any())).thenReturn(Arrays.asList(p1001, p1002));
+        when(nodeService.save(any())).thenReturn(true);
+        LearningNode savedNode = adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("合法公开绑题").setProblemIds("1001, 1002, 1001"));
+        assertEquals("1001,1002", savedNode.getProblemIds());
+
+        when(problemService.list(any())).thenReturn(Arrays.asList(p2001, p2002));
+        List<LearningGuideVO.AdminStageVO> adminList = adminManager.getAdminLearningGuideList();
+        assertEquals("有序数组查找", adminList.get(1).getProblemMap().get("2001").getTitle());
+        assertEquals(1, adminList.get(1).getProblemMap().get("2001").getDifficulty());
+
+        // 拒绝非数组 docLinks 以及 javascript: / 协议相对 // 恶意链接
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X").setDocLinks("{\"title\":\"bad\"}")));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X")
+                        .setDocLinks("[{\"title\":\"XSS\",\"url\":\"javascript:alert(1)\"}]")));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X")
+                        .setDocLinks("[{\"title\":\"OpenRedirect\",\"url\":\"//evil.example.com\"}]")));
+
+        // 允许合法 https 与站内单斜杠相对路径
+        String cleanJson = AdminLearningGuideManager.validateAndNormalizeDocLinks(
+                "[{\"title\":\"OI Wiki\",\"tag\":\"百科\",\"url\":\"https://oi-wiki.org/basic/binary/\"},{\"title\":\"站内帖子\",\"url\":\"/discussion-detail/1\"}]");
+        assertTrue(cleanJson.contains("https://oi-wiki.org/basic/binary/"));
+
+        // 拦截前置节点自依赖与环依赖 (node2 依赖 node1，若将 node1 更新为依赖 node2 则成环)
+        node2.setPrerequisiteIds("11");
+        when(nodeService.getById(11L)).thenReturn(node1);
+        when(nodeService.list(any())).thenReturn(Arrays.asList(node1, node2));
+        assertThrows(StatusFailException.class, () -> adminManager.updateNode(
+                new LearningNode().setId(11L).setStageId(1L).setTitle("基础 I/O").setPrerequisiteIds("11")));
+        assertThrows(StatusFailException.class, () -> adminManager.updateNode(
+                new LearningNode().setId(11L).setStageId(1L).setTitle("基础 I/O").setPrerequisiteIds("12")));
+
+        // 删除阶段 1 时一并删除其下节点 11，并自动清理节点 12 上的悬空前置引用 "11"
+        when(stageService.removeById(1L)).thenReturn(true);
+        when(nodeService.update(any(UpdateWrapper.class))).thenReturn(true);
+        adminManager.deleteStage(1L);
+        verify(nodeService, times(1)).remove(any());
+        verify(stageService, times(1)).removeById(1L);
+        verify(nodeService, times(1)).update(any(UpdateWrapper.class));
+    }
+
+    @Test
+    void skillTreeDagUnlockStatusRequiredCountAndCrossBranchRecommendationWork() {
+        LearningStage rootStage = new LearningStage().setId(1L).setCode("root").setTitle("🌱 基础根基").setTargetLevel("starter").setSortOrder(1).setStatus(true);
+        LearningStage thinkingStage = new LearningStage().setId(2L).setCode("thinking").setTitle("⚡ 算法思维").setTargetLevel("algo").setSortOrder(2).setStatus(true);
+        LearningStage dsStage = new LearningStage().setId(3L).setCode("ds").setTitle("🐛 数据结构").setTargetLevel("algo").setSortOrder(3).setStatus(true);
+
+        // rootIo (done) -> thinkingPrefix (unlocked, untouched) & dsStack (doing with attempted) -> dsBit (needs BOTH prefix & stack -> locked)
+        LearningNode rootIo = new LearningNode().setId(101L).setStageId(1L).setTitle("标准 I/O 与语法")
+                .setProblemIds("1001,1002,1003").setPassThreshold(67).setTagMasteryTarget(0).setSortOrder(1).setStatus(true);
+        LearningNode thinkingPrefix = new LearningNode().setId(201L).setStageId(2L).setTitle("前缀和与差分")
+                .setPrerequisiteIds("101").setProblemIds("2001,2002,2003").setPassThreshold(75).setTagMasteryTarget(0).setSortOrder(1).setStatus(true);
+        LearningNode dsStack = new LearningNode().setId(301L).setStageId(3L).setTitle("栈、队列与单调结构")
+                .setPrerequisiteIds("101,999").setProblemIds("3001,3002").setPassThreshold(67).setTagMasteryTarget(0).setSortOrder(1).setStatus(true);
+        LearningNode dsBit = new LearningNode().setId(302L).setStageId(3L).setTitle("树状数组 (BIT)")
+                .setPrerequisiteIds("201,301").setTagIds("30").setPassThreshold(67).setTagMasteryTarget(4).setSortOrder(2).setStatus(true);
+        LearningNode unboundNode = new LearningNode().setId(303L).setStageId(3L).setTitle("线段树与懒标记")
+                .setPrerequisiteIds("302").setPassThreshold(67).setTagMasteryTarget(5).setSortOrder(3).setStatus(true);
+
+        Problem p1003 = new Problem().setId(1003L).setProblemId("1003").setTitle("大整数").setDifficulty(0).setAuth(1).setIsGroup(false);
+        Problem p2003 = new Problem().setId(2003L).setProblemId("2003").setTitle("二维前缀和").setDifficulty(2).setAuth(1).setIsGroup(false);
+        Problem p3001 = new Problem().setId(3001L).setProblemId("3001").setTitle("单调栈").setDifficulty(2).setAuth(1).setIsGroup(false);
+        Problem p3002 = new Problem().setId(3002L).setProblemId("3002").setTitle("单调队列").setDifficulty(2).setAuth(1).setIsGroup(false);
+
+        when(stageService.list(any())).thenReturn(Arrays.asList(rootStage, thinkingStage, dsStage));
+        when(nodeService.list(any())).thenReturn(Arrays.asList(rootIo, thinkingPrefix, dsStack, dsBit, unboundNode));
+        when(trainingService.list(any())).thenReturn(Collections.emptyList());
+        when(problemService.list(any())).thenReturn(Arrays.asList(p1001, p1002, p1003, p2001, p2002, p2003, p3001, p3002));
+        // User solved 2/3 of rootIo (67% >= 67% -> done!) and attempted 3001 in dsStack
+        when(acService.list(any())).thenReturn(Arrays.asList(
+                new UserAcproblem().setUid("u6").setPid(1001L),
+                new UserAcproblem().setUid("u6").setPid(1002L)
+        ));
+        when(judgeService.list(any()))
+                .thenReturn(Collections.singletonList(new Judge().setPid(3001L).setStatus(-1).setCid(0L)))
+                .thenReturn(Collections.emptyList());
+        when(problemTagService.list(any())).thenReturn(Collections.emptyList());
+
+        LearningGuideVO vo = manager.getLearningGuide("u6", "eva");
+        LearningGuideVO.NodeVO ioVo = vo.getStages().get(0).getNodes().get(0);
+        LearningGuideVO.NodeVO prefixVo = vo.getStages().get(1).getNodes().get(0);
+        LearningGuideVO.NodeVO stackVo = vo.getStages().get(2).getNodes().get(0);
+        LearningGuideVO.NodeVO bitVo = vo.getStages().get(2).getNodes().get(1);
+        LearningGuideVO.NodeVO segVo = vo.getStages().get(2).getNodes().get(2);
+
+        // requiredCount matches passThreshold rounding cleanly
+        assertEquals(2, ioVo.getRequiredCount());
+        assertEquals("done", ioVo.getUserStatus());
+        assertTrue(ioVo.getUnlocked());
+
+        assertEquals(3, prefixVo.getRequiredCount());
+        assertEquals("todo", prefixVo.getUserStatus());
+        assertTrue(prefixVo.getUnlocked(), "前置 rootIo 已点亮，前缀和应已解锁");
+
+        // disabled/non-existent prereq 999 is filtered out, so dsStack is unlocked
+        assertEquals(Collections.singletonList(101L), stackVo.getPrerequisiteIds());
+        assertTrue(stackVo.getUnlocked());
+        assertEquals("doing", stackVo.getUserStatus());
+
+        // dsBit needs BOTH 201 and 301 -> still locked; tag-only requiredCount == tagMasteryTarget (4)
+        assertFalse(bitVo.getUnlocked(), "双前置未全部点亮时应保持待解锁");
+        assertEquals(4, bitVo.getRequiredCount());
+
+        // unbound node with no problems and no tagIds must report requiredCount == 0 (not misleading 5)
+        assertFalse(segVo.getUnlocked());
+        assertEquals(0, segVo.getRequiredCount());
+        assertEquals(0, segVo.getProgress());
+
+        // DAG recommendation prioritizes doing+attempted dsStack (stage 3) over untouched unlocked thinkingPrefix (stage 2)
+        assertEquals(3L, vo.getNextAction().getStageId());
+        assertEquals(301L, vo.getNextAction().getNodeId());
+        assertEquals("3001", vo.getNextAction().getProblemId());
+        assertEquals("continue_attempted", vo.getNextAction().getReason());
+    }
+
+    @Test
+    void disabledTagTargetIncidentalTagAcHiddenPrereqContractionAndActionableSiblingPriorityWork() {
+        LearningStage rootStage = new LearningStage().setId(1L).setCode("root").setTitle("🌱 基础根基").setSortOrder(1).setStatus(true);
+        LearningStage dpStage = new LearningStage().setId(5L).setCode("dp").setTitle("🧠 搜索与 DP").setSortOrder(5).setStatus(true);
+
+        // rootEmpty (unlocked, unbound) vs rootArrays (unlocked, bound problem 1001, tagMasteryTarget=0 with tag 10)
+        LearningNode rootEmpty = new LearningNode().setId(101L).setStageId(1L).setTitle("待绑题导读")
+                .setPassThreshold(67).setTagMasteryTarget(5).setSortOrder(1).setStatus(true);
+        LearningNode rootArrays = new LearningNode().setId(102L).setStageId(1L).setTitle("数组与排序")
+                .setProblemIds("1001,1002").setTagIds("10").setPassThreshold(75).setTagMasteryTarget(0).setSortOrder(2).setStatus(true);
+        // hiddenDfs is disabled (status=false), linking 102 -> [501 hidden] -> 502
+        LearningNode hiddenDfs = new LearningNode().setId(501L).setStageId(5L).setTitle("隐藏中间节点 DFS")
+                .setPrerequisiteIds("102").setSortOrder(1).setStatus(false);
+        LearningNode lockedDp = new LearningNode().setId(502L).setStageId(5L).setTitle("背包 DP")
+                .setPrerequisiteIds("501").setTagIds("50").setPassThreshold(67).setTagMasteryTarget(4).setSortOrder(2).setStatus(true);
+
+        when(stageService.list(any())).thenReturn(Arrays.asList(rootStage, dpStage));
+        when(nodeService.list(any())).thenReturn(Arrays.asList(rootEmpty, rootArrays, hiddenDfs, lockedDp));
+        when(trainingService.list(any())).thenReturn(Collections.emptyList());
+        when(problemService.list(any())).thenReturn(Arrays.asList(p1001, p1002));
+        // User incidentally solved external problems 9001 (tag 10) and 9050 (tag 50), but 0 problems in rootArrays
+        when(acService.list(any())).thenReturn(Arrays.asList(
+                new UserAcproblem().setUid("u7").setPid(9001L),
+                new UserAcproblem().setUid("u7").setPid(9050L)
+        ));
+        when(judgeService.list(any())).thenReturn(Collections.emptyList());
+        when(problemTagService.list(any())).thenReturn(Arrays.asList(
+                new ProblemTag().setPid(9001L).setTid(10L),
+                new ProblemTag().setPid(9050L).setTid(50L)
+        ));
+
+        LearningGuideVO vo = manager.getLearningGuide("u7", "frank");
+        LearningGuideVO.NodeVO emptyVo = vo.getStages().get(0).getNodes().get(0);
+        LearningGuideVO.NodeVO arraysVo = vo.getStages().get(0).getNodes().get(1);
+        assertEquals(1, vo.getStages().get(1).getNodes().size(), "禁用节点不应出现在返回列表中");
+        LearningGuideVO.NodeVO dpVo = vo.getStages().get(1).getNodes().get(0);
+
+        // 1. tagMasteryTarget=0 关闭标签折算时，全站同标签 AC 不得将节点误标为 doing
+        assertEquals("todo", arraysVo.getUserStatus());
+        assertTrue(arraysVo.getUnlocked());
+
+        // 2. 隐藏中间节点 501 后，502 应自动折叠继承活跃前置 102，保持未解锁且不被偶然标签 AC 提前点亮为 doing
+        assertEquals(Collections.singletonList(102L), dpVo.getPrerequisiteIds());
+        assertFalse(dpVo.getUnlocked());
+        assertEquals("todo", dpVo.getUserStatus());
+
+        // 3. 同为已解锁起点时，已绑定题目的 rootArrays (102) 应优先于尚未绑题的空节点 rootEmpty (101)
+        assertTrue(emptyVo.getUnlocked());
+        assertEquals(102L, vo.getNextAction().getNodeId());
+        assertEquals("1001", vo.getNextAction().getProblemId());
+    }
+}

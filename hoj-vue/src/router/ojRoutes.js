@@ -1,4 +1,5 @@
 import Home from '@/views/oj/Home.vue'
+const LearningGuide = () => import('@/views/oj/guide/LearningGuide.vue')
 import SetNewPassword from "@/views/oj/user/SetNewPassword.vue"
 import UserHome from "@/views/oj/user/UserHome.vue"
 import Setting from "@/views/oj/user/Setting.vue"
@@ -57,6 +58,12 @@ const ojRoutes = [
     name: 'Home',
     component: Home,
     meta: { title: 'Home' }
+  },
+  {
+    path: '/guide',
+    name: 'LearningGuide',
+    component: LearningGuide,
+    meta: { title: 'Learning Guide' }
   },
   {
     path: '/problem',

@@ -84,6 +84,9 @@
           <el-menu-item index="/admin/training/category">{{
             $t('m.Admin_Category')
           }}</el-menu-item>
+          <el-menu-item index="/admin/training/guide" v-if="isSuperAdmin || isProblemAdmin">{{
+            $t('m.Admin_Learning_Guide')
+          }}</el-menu-item>
         </el-submenu>
 
         <el-submenu index="contest">
@@ -417,6 +420,20 @@
             >
               <mu-list-item-title>{{
                 $t('m.Admin_Category')
+              }}</mu-list-item-title>
+            </mu-list-item>
+
+            <mu-list-item
+              v-if="isSuperAdmin || isProblemAdmin"
+              button
+              :ripple="false"
+              slot="nested"
+              to="/admin/training/guide"
+              @click="opendrawer = !opendrawer"
+              active-class="mobile-menu-active"
+            >
+              <mu-list-item-title>{{
+                $t('m.Admin_Learning_Guide')
               }}</mu-list-item-title>
             </mu-list-item>
           </mu-list-item>

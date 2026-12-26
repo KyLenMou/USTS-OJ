@@ -453,6 +453,11 @@ const ojApi = {
 
   // ------------------------------------训练模块的请求---------------------------------------------
 
+  // 获取学习引导路线与当前用户真实过题进度
+  getLearningGuide() {
+    return ajax('/api/get-learning-guide', 'get')
+  },
+
   // 获取训练分类列表
   getTrainingCategoryList() {
     return ajax('/api/get-training-category', 'get')
@@ -1949,6 +1954,28 @@ const adminApi = {
     return ajax("/api/admin/discussion-report", 'put', {
       data
     })
+  },
+  // 学习引导后台管理
+  admin_getLearningGuideList() {
+    return ajax("/api/admin/learning-guide/list", 'get')
+  },
+  admin_addLearningStage(data) {
+    return ajax("/api/admin/learning-guide/stage", 'post', { data })
+  },
+  admin_updateLearningStage(data) {
+    return ajax("/api/admin/learning-guide/stage", 'put', { data })
+  },
+  admin_deleteLearningStage(id) {
+    return ajax("/api/admin/learning-guide/stage", 'delete', { params: { id } })
+  },
+  admin_addLearningNode(data) {
+    return ajax("/api/admin/learning-guide/node", 'post', { data })
+  },
+  admin_updateLearningNode(data) {
+    return ajax("/api/admin/learning-guide/node", 'put', { data })
+  },
+  admin_deleteLearningNode(id) {
+    return ajax("/api/admin/learning-guide/node", 'delete', { params: { id } })
   }
 }
 
