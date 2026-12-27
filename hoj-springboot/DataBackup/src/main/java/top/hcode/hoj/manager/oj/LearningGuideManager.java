@@ -27,6 +27,7 @@ import top.hcode.hoj.utils.Constants;
 
 import javax.annotation.Resource;
 import java.util.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Component
@@ -562,36 +563,36 @@ public class LearningGuideManager {
 
         Map<Long, Problem> problemById = new HashMap<>();
         if (!trainingPids.isEmpty()) {
-            List<Problem> list = problemEntityService.list(
-                    new QueryWrapper<Problem>()
-                            .select("id", "problem_id", "title", "difficulty", "auth", "is_group")
-                            .in("id", trainingPids)
-                            .eq("auth", 1)
-                            .and(w -> w.eq("is_group", false).or().isNull("is_group"))
+            List<Problem> list = queryInBatches(trainingPids, MAX_IN_CLAUSE_SIZE, batch ->
+                    problemEntityService.list(
+                            new QueryWrapper<Problem>()
+                                    .select("id", "problem_id", "title", "difficulty", "auth", "is_group")
+                                    .in("id", batch)
+                                    .eq("auth", 1)
+                                    .and(w -> w.eq("is_group", false).or().isNull("is_group"))
+                    )
             );
-            if (!CollectionUtils.isEmpty(list)) {
-                for (Problem p : list) {
-                    if (p != null && Objects.equals(p.getAuth(), 1) && !Boolean.TRUE.equals(p.getIsGroup())) {
-                        problemById.put(p.getId(), p);
-                    }
+            for (Problem p : list) {
+                if (p != null && Objects.equals(p.getAuth(), 1) && !Boolean.TRUE.equals(p.getIsGroup())) {
+                    problemById.put(p.getId(), p);
                 }
             }
         }
 
         Map<String, Problem> problemByDisplayId = new HashMap<>();
         if (!manualDisplayIds.isEmpty()) {
-            List<Problem> list = problemEntityService.list(
-                    new QueryWrapper<Problem>()
-                            .select("id", "problem_id", "title", "difficulty", "auth", "is_group")
-                            .in("problem_id", manualDisplayIds)
-                            .eq("auth", 1)
-                            .and(w -> w.eq("is_group", false).or().isNull("is_group"))
+            List<Problem> list = queryInBatches(manualDisplayIds, MAX_IN_CLAUSE_SIZE, batch ->
+                    problemEntityService.list(
+                            new QueryWrapper<Problem>()
+                                    .select("id", "problem_id", "title", "difficulty", "auth", "is_group")
+                                    .in("problem_id", batch)
+                                    .eq("auth", 1)
+                                    .and(w -> w.eq("is_group", false).or().isNull("is_group"))
+                    )
             );
-            if (!CollectionUtils.isEmpty(list)) {
-                for (Problem p : list) {
-                    if (p != null && Objects.equals(p.getAuth(), 1) && !Boolean.TRUE.equals(p.getIsGroup())) {
-                        problemByDisplayId.put(p.getProblemId(), p);
-                    }
+            for (Problem p : list) {
+                if (p != null && Objects.equals(p.getAuth(), 1) && !Boolean.TRUE.equals(p.getIsGroup())) {
+                    problemByDisplayId.put(p.getProblemId(), p);
                 }
             }
         }
@@ -646,14 +647,16 @@ public class LearningGuideManager {
             return Collections.emptySet();
         }
         // 严格限定非比赛 (cid = 0) 且非团队 (gid IS NULL) 的公开题库提交，防止封榜 OI 比赛判题结果侧信道泄露
-        List<Judge> judges = judgeEntityService.list(
-                new QueryWrapper<Judge>()
-                        .select("DISTINCT pid")
-                        .eq("uid", uid)
-                        .eq("cid", 0)
-                        .isNull("gid")
-                        .in("pid", unsolvedCandidates)
-                        .notIn("status", NON_ATTEMPT_JUDGE_STATUSES)
+        List<Judge> judges = queryInBatches(unsolvedCandidates, MAX_IN_CLAUSE_SIZE, batch ->
+                judgeEntityService.list(
+                        new QueryWrapper<Judge>()
+                                .select("DISTINCT pid")
+                                .eq("uid", uid)
+                                .eq("cid", 0)
+                                .isNull("gid")
+                                .in("pid", batch)
+                                .notIn("status", NON_ATTEMPT_JUDGE_STATUSES)
+                )
         );
         if (CollectionUtils.isEmpty(judges)) {
             return Collections.emptySet();
@@ -672,13 +675,14 @@ public class LearningGuideManager {
         if (CollectionUtils.isEmpty(tagIds) || CollectionUtils.isEmpty(solvedPids)) {
             return Collections.emptyMap();
         }
-        QueryWrapper<ProblemTag> wrapper = new QueryWrapper<ProblemTag>()
-                .select("pid", "tid")
-                .in("tid", tagIds);
-        if (solvedPids.size() <= MAX_IN_CLAUSE_SIZE) {
-            wrapper.in("pid", solvedPids);
-        }
-        List<ProblemTag> rows = problemTagEntityService.list(wrapper);
+        List<ProblemTag> rows = queryInBatches(solvedPids, MAX_IN_CLAUSE_SIZE, batch ->
+                problemTagEntityService.list(
+                        new QueryWrapper<ProblemTag>()
+                                .select("pid", "tid")
+                                .in("tid", tagIds)
+                                .in("pid", batch)
+                )
+        );
         if (CollectionUtils.isEmpty(rows)) {
             return Collections.emptyMap();
         }
@@ -720,13 +724,14 @@ public class LearningGuideManager {
         if (failCountByPid.isEmpty()) {
             return Collections.emptyMap();
         }
-        QueryWrapper<ProblemTag> ptWrapper = new QueryWrapper<ProblemTag>()
-                .select("pid", "tid")
-                .in("tid", tagIds);
-        if (failCountByPid.size() <= MAX_IN_CLAUSE_SIZE) {
-            ptWrapper.in("pid", failCountByPid.keySet());
-        }
-        List<ProblemTag> pts = problemTagEntityService.list(ptWrapper);
+        List<ProblemTag> pts = queryInBatches(failCountByPid.keySet(), MAX_IN_CLAUSE_SIZE, batch ->
+                problemTagEntityService.list(
+                        new QueryWrapper<ProblemTag>()
+                                .select("pid", "tid")
+                                .in("tid", tagIds)
+                                .in("pid", batch)
+                )
+        );
         if (CollectionUtils.isEmpty(pts)) {
             return Collections.emptyMap();
         }
@@ -740,6 +745,27 @@ public class LearningGuideManager {
             }
         }
         return failsByTag;
+    }
+
+    private static <T, R> List<R> queryInBatches(Collection<T> items,
+                                                 int batchSize,
+                                                 Function<List<T>, List<R>> fetcher) {
+        if (CollectionUtils.isEmpty(items)) {
+            return Collections.emptyList();
+        }
+        List<T> all = items instanceof List ? (List<T>) items : new ArrayList<>(items);
+        if (all.size() <= batchSize) {
+            List<R> rows = fetcher.apply(all);
+            return rows != null ? rows : Collections.emptyList();
+        }
+        List<R> merged = new ArrayList<>();
+        for (int i = 0; i < all.size(); i += batchSize) {
+            List<R> part = fetcher.apply(all.subList(i, Math.min(i + batchSize, all.size())));
+            if (!CollectionUtils.isEmpty(part)) {
+                merged.addAll(part);
+            }
+        }
+        return merged;
     }
 
     public static List<Long> parseLongIds(String csv) {

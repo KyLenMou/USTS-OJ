@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.test.util.ReflectionTestUtils;
 import top.hcode.hoj.common.exception.StatusFailException;
 import top.hcode.hoj.dao.guide.LearningNodeEntityService;
@@ -12,6 +13,7 @@ import top.hcode.hoj.dao.guide.LearningStageEntityService;
 import top.hcode.hoj.dao.judge.JudgeEntityService;
 import top.hcode.hoj.dao.problem.ProblemEntityService;
 import top.hcode.hoj.dao.problem.ProblemTagEntityService;
+import top.hcode.hoj.dao.problem.TagEntityService;
 import top.hcode.hoj.dao.training.TrainingEntityService;
 import top.hcode.hoj.dao.training.TrainingProblemEntityService;
 import top.hcode.hoj.dao.user.UserAcproblemEntityService;
@@ -21,6 +23,7 @@ import top.hcode.hoj.pojo.entity.guide.LearningStage;
 import top.hcode.hoj.pojo.entity.judge.Judge;
 import top.hcode.hoj.pojo.entity.problem.Problem;
 import top.hcode.hoj.pojo.entity.problem.ProblemTag;
+import top.hcode.hoj.pojo.entity.problem.Tag;
 import top.hcode.hoj.pojo.entity.training.Training;
 import top.hcode.hoj.pojo.entity.training.TrainingProblem;
 import top.hcode.hoj.pojo.entity.user.UserAcproblem;
@@ -46,6 +49,7 @@ class LearningGuideManagerTest {
     private TrainingProblemEntityService trainingProblemService;
     private ProblemEntityService problemService;
     private ProblemTagEntityService problemTagService;
+    private TagEntityService tagService;
     private UserAcproblemEntityService acService;
     private JudgeEntityService judgeService;
 
@@ -69,6 +73,7 @@ class LearningGuideManagerTest {
         trainingProblemService = mock(TrainingProblemEntityService.class);
         problemService = mock(ProblemEntityService.class);
         problemTagService = mock(ProblemTagEntityService.class);
+        tagService = mock(TagEntityService.class);
         acService = mock(UserAcproblemEntityService.class);
         judgeService = mock(JudgeEntityService.class);
 
@@ -85,6 +90,7 @@ class LearningGuideManagerTest {
         ReflectionTestUtils.setField(adminManager, "learningNodeEntityService", nodeService);
         ReflectionTestUtils.setField(adminManager, "trainingEntityService", trainingService);
         ReflectionTestUtils.setField(adminManager, "problemEntityService", problemService);
+        ReflectionTestUtils.setField(adminManager, "tagEntityService", tagService);
 
         stage1 = new LearningStage().setId(1L).setCode("Stage 1").setTitle("语法入门").setSortOrder(1).setStatus(true);
         stage2 = new LearningStage().setId(2L).setCode("Stage 2").setTitle("基础算法").setSortOrder(2).setStatus(true);
@@ -328,6 +334,13 @@ class LearningGuideManagerTest {
         assertDoesNotThrow(() ->
                 adminManager.updateStage(new LearningStage().setId(1L).setCode("Stage 1").setTitle("语法入门修订")));
 
+        // 数据库唯一索引并发冲突 DuplicateKeyException 转换为友好业务异常
+        when(stageService.save(any())).thenThrow(new DuplicateKeyException("uk_learning_stage_code"));
+        assertThrows(StatusFailException.class, () ->
+                adminManager.addStage(new LearningStage().setCode("math").setTitle("数学与数论")));
+        reset(stageService);
+        when(stageService.list(any())).thenReturn(Arrays.asList(stage1, stage2));
+
         when(stageService.getById(99L)).thenReturn(null);
         assertThrows(StatusFailException.class, () -> adminManager.addNode(new LearningNode().setStageId(99L).setTitle("X")));
 
@@ -361,9 +374,19 @@ class LearningGuideManagerTest {
 
         when(problemService.list(any())).thenReturn(Arrays.asList(p1001, p1002));
         when(nodeService.save(any())).thenReturn(true);
+        // 拒绝不存在的算法标签与团队内部私有标签，允许公开算法标签
+        when(tagService.list(any())).thenReturn(Collections.singletonList(new Tag().setId(10L)));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X").setTagIds("10,999")));
+        when(tagService.list(any())).thenReturn(Collections.singletonList(new Tag().setId(10L).setGid(88L)));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("X").setTagIds("10")));
+        when(tagService.list(any())).thenReturn(Arrays.asList(new Tag().setId(10L), new Tag().setId(20L)));
+
         LearningNode savedNode = adminManager.addNode(
-                new LearningNode().setStageId(1L).setTitle("合法公开绑题").setProblemIds("1001, 1002, 1001"));
+                new LearningNode().setStageId(1L).setTitle("合法公开绑题").setProblemIds("1001, 1002, 1001").setTagIds("10, 20, 10"));
         assertEquals("1001,1002", savedNode.getProblemIds());
+        assertEquals("10,20", savedNode.getTagIds());
 
         when(problemService.list(any())).thenReturn(Arrays.asList(p2001, p2002));
         List<LearningGuideVO.AdminStageVO> adminList = adminManager.getAdminLearningGuideList();
@@ -527,5 +550,34 @@ class LearningGuideManagerTest {
         assertTrue(emptyVo.getUnlocked());
         assertEquals(102L, vo.getNextAction().getNodeId());
         assertEquals("1001", vo.getNextAction().getProblemId());
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void largeSolvedAndFailedProblemSetsQueryTagsInBatchesOf500() {
+        List<UserAcproblem> manySolved = new ArrayList<>();
+        for (long pid = 10001L; pid <= 11205L; pid++) {
+            manySolved.add(new UserAcproblem().setUid("u8").setPid(pid));
+        }
+        List<Judge> manyFailed = new ArrayList<>();
+        for (long pid = 20001L; pid <= 20605L; pid++) {
+            manyFailed.add(new Judge().setPid(pid).setStatus(-1).setCid(0L));
+        }
+        when(acService.list(any())).thenReturn(manySolved);
+        when(judgeService.list(any()))
+                .thenReturn(Collections.emptyList())
+                .thenReturn(manyFailed);
+        when(problemTagService.list(any())).thenReturn(Collections.emptyList());
+
+        LearningGuideVO vo = manager.getLearningGuide("u8", "heavy_user");
+        assertEquals(1205, vo.getTotalAcCount());
+
+        // 1205 solved -> 3 batches (500 + 500 + 205), 605 failed -> 2 batches (500 + 105), total 5 batched queries
+        ArgumentCaptor<QueryWrapper> captor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(problemTagService, times(5)).list(captor.capture());
+        for (QueryWrapper qw : captor.getAllValues()) {
+            String sql = qw.getSqlSegment().toLowerCase(Locale.ROOT);
+            assertTrue(sql.contains("pid in"), "分批查询应始终携带 pid IN 条件，避免退化为全库 problem_tag 拉取");
+        }
     }
 }

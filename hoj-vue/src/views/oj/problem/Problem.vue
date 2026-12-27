@@ -1005,6 +1005,7 @@ export default {
       showProblemHorizontalMenu: false,
       guideNodeId: null,
       guideContextNode: null,
+      guideContextAuthed: false,
       guideJustLit: false,
     };
   },
@@ -1823,10 +1824,22 @@ export default {
         const hadBar = Boolean(this.guideContextNode);
         this.guideNodeId = null;
         this.guideContextNode = null;
+        this.guideContextAuthed = false;
         this.guideJustLit = false;
         if (hadBar) {
           this.$nextTick(() => this.resizeWatchHeight());
         }
+        return;
+      }
+      const reqAuthed = Boolean(this.isAuthenticated);
+      if (
+        !fromSubmission &&
+        this.guideNodeId === rawId &&
+        this.guideContextNode &&
+        this.guideContextNode.id === rawId &&
+        this.guideContextAuthed === reqAuthed
+      ) {
+        this.$nextTick(() => this.resizeWatchHeight());
         return;
       }
       if (this.guideNodeId !== rawId) {
@@ -1852,6 +1865,7 @@ export default {
             return false;
           });
           this.guideContextNode = found;
+          this.guideContextAuthed = reqAuthed;
           if (fromSubmission && found && !wasDone && found.userStatus === "done") {
             this.guideJustLit = true;
             myMessage.success(

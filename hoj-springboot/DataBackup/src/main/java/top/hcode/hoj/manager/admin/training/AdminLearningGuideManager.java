@@ -6,6 +6,7 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.CollectionUtils;
@@ -14,11 +15,13 @@ import top.hcode.hoj.common.exception.StatusFailException;
 import top.hcode.hoj.dao.guide.LearningNodeEntityService;
 import top.hcode.hoj.dao.guide.LearningStageEntityService;
 import top.hcode.hoj.dao.problem.ProblemEntityService;
+import top.hcode.hoj.dao.problem.TagEntityService;
 import top.hcode.hoj.dao.training.TrainingEntityService;
 import top.hcode.hoj.manager.oj.LearningGuideManager;
 import top.hcode.hoj.pojo.entity.guide.LearningNode;
 import top.hcode.hoj.pojo.entity.guide.LearningStage;
 import top.hcode.hoj.pojo.entity.problem.Problem;
+import top.hcode.hoj.pojo.entity.problem.Tag;
 import top.hcode.hoj.pojo.entity.training.Training;
 import top.hcode.hoj.pojo.vo.LearningGuideVO;
 import top.hcode.hoj.utils.Constants;
@@ -42,6 +45,9 @@ public class AdminLearningGuideManager {
 
     @Resource
     private ProblemEntityService problemEntityService;
+
+    @Resource
+    private TagEntityService tagEntityService;
 
     public List<LearningGuideVO.AdminStageVO> getAdminLearningGuideList() {
         List<LearningStage> stages = learningStageEntityService.list(
@@ -101,7 +107,13 @@ public class AdminLearningGuideManager {
 
     public LearningStage addStage(LearningStage stage) throws StatusFailException {
         validateAndNormalizeStage(stage);
-        if (!learningStageEntityService.save(stage)) {
+        final boolean saved;
+        try {
+            saved = learningStageEntityService.save(stage);
+        } catch (DuplicateKeyException e) {
+            throw new StatusFailException("阶段编号 \"" + stage.getCode() + "\" 已存在，请勿重复创建");
+        }
+        if (!saved) {
             throw new StatusFailException("添加学习阶段失败");
         }
         return stage;
@@ -119,7 +131,13 @@ public class AdminLearningGuideManager {
                 .set("subtitle", stage.getSubtitle())
                 .set("sort_order", stage.getSortOrder())
                 .set("status", stage.getStatus());
-        if (!learningStageEntityService.update(wrapper)) {
+        final boolean updated;
+        try {
+            updated = learningStageEntityService.update(wrapper);
+        } catch (DuplicateKeyException e) {
+            throw new StatusFailException("阶段编号 \"" + stage.getCode() + "\" 已存在，请勿重复创建");
+        }
+        if (!updated) {
             throw new StatusFailException("更新学习阶段失败");
         }
     }
@@ -303,6 +321,7 @@ public class AdminLearningGuideManager {
         if (normalizedTagCsv.length() > 255) {
             throw new StatusFailException("关联算法标签数量过多（超过字段长度上限）");
         }
+        validateBoundTags(normalizedTags);
         node.setTagIds(normalizedTagCsv);
 
         // 校验并规范化前置节点（存在性、自依赖与环依赖检测）
@@ -358,6 +377,41 @@ public class AdminLearningGuideManager {
         }
         if (!nonPublic.isEmpty()) {
             throw new StatusFailException("仅支持绑定公开题库题目（非私有/非比赛专用/非团队题目）：" + String.join(", ", nonPublic));
+        }
+    }
+
+    private void validateBoundTags(List<Long> tagIds) throws StatusFailException {
+        if (CollectionUtils.isEmpty(tagIds)) {
+            return;
+        }
+        List<Tag> found = tagEntityService.list(
+                new QueryWrapper<Tag>()
+                        .select("id", "gid")
+                        .in("id", tagIds)
+        );
+        Map<Long, Tag> byId = new HashMap<>();
+        if (!CollectionUtils.isEmpty(found)) {
+            for (Tag t : found) {
+                if (t != null && t.getId() != null) {
+                    byId.put(t.getId(), t);
+                }
+            }
+        }
+        List<String> missing = new ArrayList<>();
+        List<String> groupTags = new ArrayList<>();
+        for (Long tid : tagIds) {
+            Tag t = byId.get(tid);
+            if (t == null) {
+                missing.add("#" + tid);
+            } else if (t.getGid() != null) {
+                groupTags.add("#" + tid);
+            }
+        }
+        if (!missing.isEmpty()) {
+            throw new StatusFailException("以下关联算法标签不存在：" + String.join(", ", missing));
+        }
+        if (!groupTags.isEmpty()) {
+            throw new StatusFailException("不支持绑定团队内部私有标签：" + String.join(", ", groupTags));
         }
     }
 

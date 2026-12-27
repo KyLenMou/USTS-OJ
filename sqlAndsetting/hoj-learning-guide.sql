@@ -16,8 +16,26 @@ CREATE TABLE IF NOT EXISTS `learning_stage` (
   `gmt_create` datetime DEFAULT CURRENT_TIMESTAMP,
   `gmt_modified` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_learning_stage_code` (`code`),
   KEY `idx_learning_stage_sort` (`sort_order`, `id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='OJ学习引导阶段/技能树分支表';
+
+-- 若线上已有早期建表尚未包含阶段 code 唯一索引，且当前无重复 code，则幂等补齐唯一索引
+SET @should_add_uk_learning_stage_code := IF(
+  (SELECT COUNT(1) FROM information_schema.STATISTICS
+   WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'learning_stage' AND INDEX_NAME = 'uk_learning_stage_code') = 0
+  AND (SELECT COUNT(1) - COUNT(DISTINCT LOWER(TRIM(`code`))) FROM `learning_stage`) = 0,
+  1,
+  0
+);
+SET @sql_uk_learning_stage_code := IF(
+  @should_add_uk_learning_stage_code = 1,
+  'ALTER TABLE `learning_stage` ADD UNIQUE KEY `uk_learning_stage_code` (`code`)',
+  'SET @learning_guide_noop := 0'
+);
+PREPARE stmt_uk_learning_stage_code FROM @sql_uk_learning_stage_code;
+EXECUTE stmt_uk_learning_stage_code;
+DEALLOCATE PREPARE stmt_uk_learning_stage_code;
 
 CREATE TABLE IF NOT EXISTS `learning_node` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT COMMENT '主键ID',
