@@ -223,10 +223,18 @@ public class AdminLearningGuideManager {
         stage.setCode(code);
         stage.setTitle(title);
         stage.setSubtitle(subtitle);
-        if (StringUtils.isEmpty(stage.getTargetLevel()) || stage.getTargetLevel().trim().isEmpty()) {
-            stage.setTargetLevel("starter");
-        } else {
-            stage.setTargetLevel(stage.getTargetLevel().trim());
+        List<LearningStage> existingStages = learningStageEntityService.list(
+                new QueryWrapper<LearningStage>().select("id", "code")
+        );
+        if (!CollectionUtils.isEmpty(existingStages)) {
+            for (LearningStage existing : existingStages) {
+                if (existing != null
+                        && !StringUtils.isEmpty(existing.getCode())
+                        && existing.getCode().trim().equalsIgnoreCase(code)
+                        && (stage.getId() == null || !Objects.equals(existing.getId(), stage.getId()))) {
+                    throw new StatusFailException("阶段编号 \"" + code + "\" 已存在，请勿重复创建");
+                }
+            }
         }
         if (stage.getSortOrder() == null) {
             stage.setSortOrder(0);

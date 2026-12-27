@@ -1887,7 +1887,7 @@ export default {
     returnToSkillTree() {
       const query = this.guideNodeId ? { node: String(this.guideNodeId) } : undefined;
       this.$router.push({
-        path: "/learning",
+        name: "LearningGuide",
         query,
       });
     },
@@ -2046,7 +2046,7 @@ export default {
     isCurrentProblemAc() {
       return (
         this.problemData.myStatus === 0 ||
-        this.result.status === 0 ||
+        (this.statusVisible && this.result.status === 0) ||
         (this.guideCurrentIndex >= 0 &&
           this.guideProblemList[this.guideCurrentIndex].userStatus === "ac")
       );
@@ -2065,19 +2065,23 @@ export default {
   },
   watch: {
     $route() {
+      clearTimeout(this.refreshStatus);
       this.initProblemCodeAndSetting();
       this.submitted = false;
       this.submitDisabled = false;
       this.submitting = false;
       this.statusVisible = false;
+      this.result = { status: 9 };
       this.init();
     },
     isAuthenticated(newVal) {
       if (newVal === true) {
+        clearTimeout(this.refreshStatus);
         this.submitted = false;
         this.submitDisabled = false;
         this.submitting = false;
         this.statusVisible = false;
+        this.result = { status: 9 };
         this.init();
       }
     },

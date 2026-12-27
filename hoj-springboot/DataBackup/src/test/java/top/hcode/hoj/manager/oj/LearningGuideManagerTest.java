@@ -86,8 +86,8 @@ class LearningGuideManagerTest {
         ReflectionTestUtils.setField(adminManager, "trainingEntityService", trainingService);
         ReflectionTestUtils.setField(adminManager, "problemEntityService", problemService);
 
-        stage1 = new LearningStage().setId(1L).setCode("Stage 1").setTitle("语法入门").setTargetLevel("starter").setSortOrder(1).setStatus(true);
-        stage2 = new LearningStage().setId(2L).setCode("Stage 2").setTitle("基础算法").setTargetLevel("algo").setSortOrder(2).setStatus(true);
+        stage1 = new LearningStage().setId(1L).setCode("Stage 1").setTitle("语法入门").setSortOrder(1).setStatus(true);
+        stage2 = new LearningStage().setId(2L).setCode("Stage 2").setTitle("基础算法").setSortOrder(2).setStatus(true);
 
         node1 = new LearningNode().setId(11L).setStageId(1L).setTitle("基础 I/O").setTrainingId(101L)
                 .setTagIds("10").setPassThreshold(75).setTagMasteryTarget(3).setSortOrder(1).setStatus(true);
@@ -296,7 +296,7 @@ class LearningGuideManagerTest {
     @Test
     void disabledStageNodesAreFilteredAndEmptyFirstStageDoesNotDeadlockRecommendation() {
         LearningStage emptyStage0 = new LearningStage()
-                .setId(10L).setCode("Stage 0").setTitle("空置热身阶段").setTargetLevel("starter").setSortOrder(0).setStatus(true);
+                .setId(10L).setCode("Stage 0").setTitle("空置热身阶段").setSortOrder(0).setStatus(true);
         // 阶段 99 已隐藏，但其下属节点 hiddenStageNode 仍处于 status=true
         LearningNode hiddenStageNode = new LearningNode()
                 .setId(99L).setStageId(99L).setTitle("隐藏阶段子节点").setProblemIds("2001").setStatus(true);
@@ -317,7 +317,16 @@ class LearningGuideManagerTest {
 
         when(stageService.save(any())).thenReturn(true);
         LearningStage savedStage = adminManager.addStage(new LearningStage().setCode("root").setTitle("基础根基"));
-        assertEquals("starter", savedStage.getTargetLevel(), "未传 targetLevel 时应自动补齐库表默认值 starter");
+        assertEquals("root", savedStage.getCode());
+
+        // 拦截大小写不敏感的重复阶段编号，但允许更新自身阶段保持原编号
+        assertThrows(StatusFailException.class, () ->
+                adminManager.addStage(new LearningStage().setCode("stage 1").setTitle("重复阶段")));
+        assertThrows(StatusFailException.class, () ->
+                adminManager.updateStage(new LearningStage().setId(2L).setCode("STAGE 1").setTitle("与其他阶段冲突")));
+        when(stageService.update(any(UpdateWrapper.class))).thenReturn(true);
+        assertDoesNotThrow(() ->
+                adminManager.updateStage(new LearningStage().setId(1L).setCode("Stage 1").setTitle("语法入门修订")));
 
         when(stageService.getById(99L)).thenReturn(null);
         assertThrows(StatusFailException.class, () -> adminManager.addNode(new LearningNode().setStageId(99L).setTitle("X")));
@@ -396,9 +405,9 @@ class LearningGuideManagerTest {
 
     @Test
     void skillTreeDagUnlockStatusRequiredCountAndCrossBranchRecommendationWork() {
-        LearningStage rootStage = new LearningStage().setId(1L).setCode("root").setTitle("🌱 基础根基").setTargetLevel("starter").setSortOrder(1).setStatus(true);
-        LearningStage thinkingStage = new LearningStage().setId(2L).setCode("thinking").setTitle("⚡ 算法思维").setTargetLevel("algo").setSortOrder(2).setStatus(true);
-        LearningStage dsStage = new LearningStage().setId(3L).setCode("ds").setTitle("🐛 数据结构").setTargetLevel("algo").setSortOrder(3).setStatus(true);
+        LearningStage rootStage = new LearningStage().setId(1L).setCode("root").setTitle("🌱 基础根基").setSortOrder(1).setStatus(true);
+        LearningStage thinkingStage = new LearningStage().setId(2L).setCode("thinking").setTitle("⚡ 算法思维").setSortOrder(2).setStatus(true);
+        LearningStage dsStage = new LearningStage().setId(3L).setCode("ds").setTitle("🐛 数据结构").setSortOrder(3).setStatus(true);
 
         // rootIo (done) -> thinkingPrefix (unlocked, untouched) & dsStack (doing with attempted) -> dsBit (needs BOTH prefix & stack -> locked)
         LearningNode rootIo = new LearningNode().setId(101L).setStageId(1L).setTitle("标准 I/O 与语法")

@@ -246,10 +246,14 @@ export function buildSkillTreeLayout(stages, isEnglish = false) {
     };
   }
 
-  const rootStage =
+  const candidateRootStage =
     safeStages.find((s) => String(s.code || '').trim().toLowerCase() === 'root') || null;
-  const branchStages = rootStage
-    ? safeStages.filter((s) => s.id !== rootStage.id)
+  const rootStage =
+    candidateRootStage && Array.isArray(candidateRootStage.nodes) && candidateRootStage.nodes.length > 0
+      ? candidateRootStage
+      : null;
+  const branchStages = candidateRootStage
+    ? safeStages.filter((s) => s.id !== candidateRootStage.id)
     : safeStages.slice();
 
   const laneCount = Math.max(1, branchStages.length);

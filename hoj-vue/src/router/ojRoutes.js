@@ -66,6 +66,10 @@ const ojRoutes = [
     meta: { title: 'Learning Guide' }
   },
   {
+    path: '/learning',
+    redirect: (to) => ({ path: '/guide', query: to.query })
+  },
+  {
     path: '/problem',
     name: 'ProblemList',
     component: ProblemLIst,

@@ -1241,7 +1241,6 @@ CREATE TABLE `learning_stage` (
   `code` varchar(32) NOT NULL COMMENT '分支/阶段编号，例如 root/thinking/ds/graph/dp/math',
   `title` varchar(100) NOT NULL COMMENT '阶段标题',
   `subtitle` varchar(255) DEFAULT NULL COMMENT '阶段简介',
-  `target_level` varchar(32) NOT NULL DEFAULT 'starter' COMMENT '目标方向: starter/algo/contest',
   `sort_order` int(11) NOT NULL DEFAULT '0' COMMENT '排序，升序',
   `status` tinyint(1) NOT NULL DEFAULT '1' COMMENT '是否启用',
   `gmt_create` datetime DEFAULT CURRENT_TIMESTAMP,
@@ -1280,13 +1279,13 @@ CREATE TABLE `learning_node` (
   KEY `idx_learning_node_stage` (`stage_id`, `sort_order`, `id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='OJ学习引导知识节点表';
 
-INSERT INTO `learning_stage` (`id`, `code`, `title`, `subtitle`, `target_level`, `sort_order`, `status`) VALUES
-(1, 'root', '🌱 基础根基', '掌握标准 I/O、循环模拟、数组字符串与位运算，夯实算法编码基本功。', 'starter', 1, 1),
-(2, 'thinking', '⚡ 算法思维', '前缀和、双指针、二分答案与贪心构造，建立高效复杂度直觉。', 'algo', 2, 1),
-(3, 'ds', '🐛 数据结构', '栈队列、STL 容器、树状数组与线段树，掌控区间与动态维护。', 'algo', 3, 1),
-(4, 'graph', '🕸️ 图论专题', '并查集、BFS 拓扑、Dijkstra 最短路与最小生成树 LCA。', 'algo', 4, 1),
-(5, 'dp', '🧠 搜索与 DP', 'DFS 回溯、记忆化与线性 DP、背包专题与高阶动态规划。', 'algo', 5, 1),
-(6, 'math', '📐 数学与数论', '欧拉筛、快速幂逆元、组合容斥与扩展欧几里得博弈。', 'contest', 6, 1);
+INSERT INTO `learning_stage` (`id`, `code`, `title`, `subtitle`, `sort_order`, `status`) VALUES
+(1, 'root', '🌱 基础根基', '掌握标准 I/O、循环模拟、数组字符串与位运算，夯实算法编码基本功。', 1, 1),
+(2, 'thinking', '⚡ 算法思维', '前缀和、双指针、二分答案与贪心构造，建立高效复杂度直觉。', 2, 1),
+(3, 'ds', '🐛 数据结构', '栈队列、STL 容器、树状数组与线段树，掌控区间与动态维护。', 3, 1),
+(4, 'graph', '🕸️ 图论专题', '并查集、BFS 拓扑、Dijkstra 最短路与最小生成树 LCA。', 4, 1),
+(5, 'dp', '🧠 搜索与 DP', 'DFS 回溯、记忆化与线性 DP、背包专题与高阶动态规划。', 5, 1),
+(6, 'math', '📐 数学与数论', '欧拉筛、快速幂逆元、组合容斥与扩展欧几里得博弈。', 6, 1);
 
 INSERT INTO `learning_node` (`id`, `stage_id`, `title`, `brief`, `difficulty`, `est_hours`, `prerequisite_ids`, `objectives`, `template_cpp`, `template_python`, `template_java`, `doc_links`, `pass_threshold`, `tag_mastery_target`, `sort_order`, `status`) VALUES
 (1, 1, '标准 I/O 与语法', '掌握标准输入输出、long long 范围与多组读入', '入门', '2 小时', NULL,

@@ -35,9 +35,6 @@ public class LearningStage implements Serializable {
     @ApiModelProperty(value = "阶段简介")
     private String subtitle;
 
-    @ApiModelProperty(value = "目标方向: starter/algo/contest")
-    private String targetLevel;
-
     @ApiModelProperty(value = "排序，升序")
     private Integer sortOrder;
 
