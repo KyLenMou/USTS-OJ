@@ -22,6 +22,7 @@ import top.hcode.hoj.dao.training.TrainingRecordEntityService;
 import top.hcode.hoj.pojo.entity.contest.Contest;
 import top.hcode.hoj.pojo.entity.contest.ContestProblem;
 import top.hcode.hoj.pojo.entity.contest.ContestRecord;
+import top.hcode.hoj.pojo.entity.contest.ContestVp;
 import top.hcode.hoj.pojo.entity.judge.Judge;
 import top.hcode.hoj.pojo.entity.problem.Problem;
 import top.hcode.hoj.pojo.entity.training.Training;
@@ -34,6 +35,7 @@ import top.hcode.hoj.validator.GroupValidator;
 import top.hcode.hoj.validator.TrainingValidator;
 
 import javax.annotation.Resource;
+import java.util.Date;
 import java.util.Objects;
 
 /**
@@ -76,6 +78,9 @@ public class BeforeDispatchInitManager {
 
     @Resource
     private TrainingManager trainingManager;
+
+    @Resource
+    private ContestVpManager contestVpManager;
 
     @Autowired
     private GroupValidator groupValidator;
@@ -125,9 +130,14 @@ public class BeforeDispatchInitManager {
         if (contest == null) {
             throw new StatusNotFoundException("对不起，该比赛不存在！");
         }
-        // 首先判断一下比赛的状态是否是正在进行，结束状态都不能提交(除非开启允许赛后提交)，比赛前比赛管理员可以提交
-        if (Objects.equals(contest.getAllowEndSubmit(), false)){
-            if (contest.getStatus().intValue() == Constants.Contest.STATUS_ENDED.getCode()) {
+        Date submitTime = judge.getSubmitTime() != null ? judge.getSubmitTime() : new Date();
+        ContestVp runningVp = null;
+        if (contest.getStatus().intValue() == Constants.Contest.STATUS_ENDED.getCode()) {
+            if (contestVpManager != null && contestVpManager.getScheduledVp(contest, userRolesVo.getUid(), submitTime) != null) {
+                throw new StatusForbiddenException("您已预约本场比赛虚拟参赛，请等待开赛或取消预约后再提交！");
+            }
+            runningVp = contestVpManager != null ? contestVpManager.getRunningVp(contest, userRolesVo.getUid(), submitTime) : null;
+            if (runningVp == null && Objects.equals(contest.getAllowEndSubmit(), false)) {
                 throw new StatusForbiddenException("比赛已结束，不可再提交！");
             }
         }
@@ -153,6 +163,9 @@ public class BeforeDispatchInitManager {
         QueryWrapper<ContestProblem> contestProblemQueryWrapper = new QueryWrapper<>();
         contestProblemQueryWrapper.eq("cid", cid).eq("display_id", displayId);
         ContestProblem contestProblem = contestProblemEntityService.getOne(contestProblemQueryWrapper, false);
+        if (contestProblem == null) {
+            throw new StatusNotFoundException("错误！当前比赛不存在该题目！");
+        }
         judge.setCpid(contestProblem.getId())
                 .setPid(contestProblem.getPid())
                 .setGid(contest.getGid());
@@ -187,11 +200,14 @@ public class BeforeDispatchInitManager {
                 .setCid(judge.getCid())
                 .setSubmitTime(judge.getSubmitTime());
 
-        if (contest.getStatus().intValue() == Constants.Contest.STATUS_SCHEDULED.getCode()) {
+        if (runningVp != null) {
+            contestRecord.setVpId(runningVp.getId())
+                    .setTime(DateUtil.between(runningVp.getStartTime(), submitTime, DateUnit.SECOND));
+        } else if (contest.getStatus().intValue() == Constants.Contest.STATUS_SCHEDULED.getCode()) {
             contestRecord.setTime(0L);
         } else {
             // 设置比赛开始时间到提交时间之间的秒数
-            contestRecord.setTime(DateUtil.between(contest.getStartTime(), judge.getSubmitTime(), DateUnit.SECOND));
+            contestRecord.setTime(DateUtil.between(contest.getStartTime(), submitTime, DateUnit.SECOND));
         }
         contestRecordEntityService.save(contestRecord);
     }

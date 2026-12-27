@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import top.hcode.hoj.common.result.CommonResult;
 import top.hcode.hoj.pojo.dto.ContestPrintDTO;
 import top.hcode.hoj.pojo.dto.ContestRankDTO;
+import top.hcode.hoj.pojo.dto.ContestVpDTO;
 import top.hcode.hoj.pojo.dto.RegisterContestDTO;
 import top.hcode.hoj.pojo.dto.UserReadContestAnnouncementDTO;
 import top.hcode.hoj.pojo.entity.common.Announcement;
@@ -43,5 +44,9 @@ public interface ContestService {
     public CommonResult<List<Announcement>> getContestUserNotReadAnnouncement(UserReadContestAnnouncementDTO userReadContestAnnouncementDto);
 
     public CommonResult<Void> submitPrintText(ContestPrintDTO contestPrintDto);
+
+    public CommonResult<ContestVpVO> startContestVp(ContestVpDTO contestVpDto);
+
+    public CommonResult<ContestVpVO> stopContestVp(ContestVpDTO contestVpDto);
 
 }

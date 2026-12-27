@@ -28,15 +28,17 @@
                 v-if="contest.gid != null"
                 :content="$t('m.Go_To_Group_Contest_List')"
                 style="margin-left:10px;"
-                placement="top">
-                <el-button 
-                  size="small" 
+                placement="top"
+              >
+                <el-button
+                  size="small"
                   type="primary"
-                  @click="toGroupContestList(contest.gid)">
+                  @click="toGroupContestList(contest.gid)"
+                >
                   <i class="fa fa-users"></i>
-                    {{ $t('m.Group_Contest_Tag')}}
+                  {{ $t('m.Group_Contest_Tag') }}
                 </el-button>
-             </el-tooltip>
+              </el-tooltip>
             </el-col>
             <el-col :span="10" style="text-align:right">
               <el-button size="small" plain v-if="contest.count != null">
@@ -80,13 +82,19 @@
               <el-col :xs="24" :md="12" class="left">
                 <p>
                   <i class="fa fa-hourglass-start" aria-hidden="true"></i>
-                  {{ $t('m.StartAt') }}：{{ contest.startTime | localtime }}
+                  {{ $t('m.StartAt') }}：{{
+                    (isVpRunning || isVpScheduled ? vpInfo.startTime : contest.startTime)
+                      | localtime
+                  }}
                 </p>
               </el-col>
               <el-col :xs="24" :md="12" class="right">
                 <p>
                   <i class="fa fa-hourglass-end" aria-hidden="true"></i>
-                  {{ $t('m.EndAt') }}：{{ contest.endTime | localtime }}
+                  {{ $t('m.EndAt') }}：{{
+                    (isVpRunning || isVpScheduled ? vpInfo.endTime : contest.endTime)
+                      | localtime
+                  }}
                 </p>
               </el-col>
             </el-row>
@@ -106,29 +114,164 @@
               </el-tag>
             </el-col>
           </el-row>
+
+          <!-- 比赛虚拟参赛(VP)状态与操作栏 -->
+          <div class="vp-banner" v-if="showVpPanel">
+            <template v-if="isVpRunning">
+              <div class="vp-banner-inner is-running">
+                <div class="vp-banner-info">
+                  <span class="vp-badge is-running">
+                    <i class="el-icon-video-camera-solid"></i>
+                    {{ $t('m.VP_Running_Tag') }}
+                  </span>
+                  <span v-if="isVpSealed" class="vp-badge is-sealed">
+                    <i class="el-icon-lock"></i>
+                    {{ $t('m.VP_Seal_Simulated_Tag') }}
+                  </span>
+                  <span class="vp-banner-desc">{{ $t('m.VP_Running_Desc') }}</span>
+                </div>
+                <div class="vp-banner-actions">
+                  <el-button
+                    size="small"
+                    type="warning"
+                    plain
+                    :loading="vpLoading"
+                    @click="confirmStopVp"
+                  >
+                    {{ $t('m.VP_Early_Stop_Btn') }}
+                  </el-button>
+                </div>
+              </div>
+            </template>
+
+            <template v-else-if="isVpScheduled">
+              <div class="vp-banner-inner is-scheduled">
+                <div class="vp-banner-info">
+                  <span class="vp-badge is-scheduled">
+                    <i class="el-icon-time"></i>
+                    {{ $t('m.VP_Scheduled_Tag') }}
+                  </span>
+                  <span class="vp-banner-desc">
+                    {{ $t('m.VP_Scheduled_At') }}：{{ vpInfo.startTime | localtime }}
+                  </span>
+                </div>
+                <div class="vp-banner-actions">
+                  <el-button
+                    size="small"
+                    type="primary"
+                    :loading="vpLoading"
+                    @click="startVpImmediately"
+                  >
+                    {{ $t('m.VP_Start_Now_Btn') }}
+                  </el-button>
+                  <el-button
+                    size="small"
+                    type="danger"
+                    plain
+                    :loading="vpLoading"
+                    @click="cancelScheduledVp"
+                  >
+                    {{ $t('m.VP_Cancel_Schedule_Btn') }}
+                  </el-button>
+                </div>
+              </div>
+            </template>
+
+            <template v-else>
+              <div class="vp-banner-inner is-idle">
+                <div class="vp-banner-info" v-if="isVpEnded">
+                  <span class="vp-badge is-ended">
+                    <i class="el-icon-circle-check"></i>
+                    {{ $t('m.VP_Completed_Tag') }}
+                  </span>
+                  <span class="vp-banner-desc">{{ $t('m.VP_Completed_Desc') }}</span>
+                </div>
+                <div class="vp-banner-info" v-else>
+                  <span class="vp-banner-desc">{{ $t('m.VP_Idle_Desc') }}</span>
+                </div>
+                <div class="vp-banner-actions">
+                  <el-button
+                    size="small"
+                    type="primary"
+                    :plain="isVpEnded"
+                    icon="el-icon-video-play"
+                    @click="openVpDialog"
+                  >
+                    {{ isVpEnded ? $t('m.VP_Restart_Btn') : $t('m.VP_Start_Btn') }}
+                  </el-button>
+                </div>
+              </div>
+            </template>
+          </div>
+
           <div class="contest-config" v-if="isShowContestSetting">
-            <el-popover
-              trigger="hover"
-              placement="left-start"
-            >
-              <el-button
-                round
-                size="small"
-                slot="reference"
-              >
-                {{$t('m.Contest_Setting')}}
+            <el-popover trigger="hover" placement="left-start">
+              <el-button round size="small" slot="reference">
+                {{ $t('m.Contest_Setting') }}
               </el-button>
               <div class="contest-config-switches">
-                <p>
+                <p v-if="contest.allowEndSubmit">
                   <span>{{ $t('m.Contains_Submission_After_Contest') }}</span>
                   <el-switch v-model="isContainsAfterContestJudge"></el-switch>
                 </p>
-                </div>
-              </el-popover>
+                <p v-if="contest.allowVp !== false">
+                  <span>{{ $t('m.Include_VP_In_Rank') }}</span>
+                  <el-switch v-model="includeVp"></el-switch>
+                </p>
+              </div>
+            </el-popover>
           </div>
         </el-card>
       </el-col>
     </el-row>
+
+    <!-- 开启虚拟参赛弹窗 -->
+    <el-dialog
+      :title="$t('m.VP_Dialog_Title')"
+      :visible.sync="vpDialogVisible"
+      width="460px"
+      :close-on-click-modal="false"
+    >
+      <div class="vp-dialog-rules">
+        <p>• {{ $t('m.VP_Rule_Duration', { duration: formattedDuration }) }}</p>
+        <p>• {{ $t('m.VP_Rule_Replay') }}</p>
+        <p>• {{ $t('m.VP_Rule_Isolation') }}</p>
+      </div>
+      <el-form label-position="top" size="small" style="margin-top: 12px;">
+        <el-form-item :label="$t('m.VP_Start_Mode_Label')">
+          <el-radio-group v-model="vpStartMode">
+            <el-radio label="now">{{ $t('m.VP_Mode_Immediate') }}</el-radio>
+            <el-radio label="schedule">{{ $t('m.VP_Mode_Schedule') }}</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item
+          v-if="vpStartMode === 'schedule'"
+          :label="$t('m.VP_Schedule_Time_Label')"
+        >
+          <el-date-picker
+            v-model="vpScheduleTime"
+            type="datetime"
+            style="width: 100%;"
+            :placeholder="$t('m.VP_Schedule_Time_Placeholder')"
+            :picker-options="vpPickerOptions"
+          ></el-date-picker>
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button size="small" @click="vpDialogVisible = false">
+          {{ $t('m.Cancel') }}
+        </el-button>
+        <el-button
+          size="small"
+          type="primary"
+          :loading="vpLoading"
+          @click="submitStartVp"
+        >
+          {{ $t('m.VP_Confirm_Start_Btn') }}
+        </el-button>
+      </span>
+    </el-dialog>
+
     <div class="sub-menu">
       <!-- 判断是否需要密码验证 -->
 
@@ -169,9 +312,10 @@
             </el-form>
           </el-card>
           <el-card class="box-card">
-            <Markdown 
-              :isAvoidXss="contest.gid != null" 
-              :content="contest.description">
+            <Markdown
+              :isAvoidXss="contest.gid != null"
+              :content="contest.description"
+            >
             </Markdown>
           </el-card>
         </el-tab-pane>
@@ -236,11 +380,12 @@
           </transition>
         </el-tab-pane>
 
-        <el-tab-pane 
-          name="ContestComment" 
-          lazy 
+        <el-tab-pane
+          name="ContestComment"
+          lazy
           :disabled="contestMenuDisabled"
-          v-if="websiteConfig.openContestComment">
+          v-if="websiteConfig.openContestComment"
+        >
           <span slot="label"
             ><i class="fa fa-commenting" aria-hidden="true"></i>&nbsp;{{
               $t('m.Comment')
@@ -285,7 +430,7 @@
           name="ContestAdminPrint"
           lazy
           :disabled="contestMenuDisabled"
-          v-if="isContestAdmin && contest.openPrint"
+          v-if="isContestAdmin && contest.openPrint && !isVpRunning"
         >
           <span slot="label"
             ><i class="el-icon-printer"></i>&nbsp;{{
@@ -303,7 +448,7 @@
           name="ContestRejudgeAdmin"
           lazy
           :disabled="contestMenuDisabled"
-          v-if="isSuperAdmin"
+          v-if="isSuperAdmin && !isVpRunning"
         >
           <span slot="label"
             ><i class="el-icon-refresh" aria-hidden="true"></i>&nbsp;{{
@@ -329,12 +474,9 @@
             }}</span
           >
           <transition name="el-zoom-in-bottom">
-            <router-view
-              v-if="route_name === 'ScrollBoard'"
-            ></router-view>
+            <router-view v-if="route_name === 'ScrollBoard'"></router-view>
           </transition>
         </el-tab-pane>
-
       </el-tabs>
     </div>
   </div>
@@ -354,22 +496,32 @@ import {
 } from '@/common/constants';
 import myMessage from '@/common/message';
 import storage from '@/common/storage';
-import Markdown from "@/components/oj/common/Markdown";
+import Markdown from '@/components/oj/common/Markdown';
 export default {
   name: 'ContestDetails',
   components: {
-    Markdown
+    Markdown,
   },
   data() {
     return {
       route_name: 'contestDetails',
       timer: null,
+      announceTimer: null,
       CONTEST_STATUS: {},
       CONTEST_STATUS_REVERSE: {},
       CONTEST_TYPE_REVERSE: {},
       RULE_TYPE: {},
       btnLoading: false,
       contestPassword: '',
+      vpDialogVisible: false,
+      vpStartMode: 'now',
+      vpScheduleTime: null,
+      vpLoading: false,
+      vpPickerOptions: {
+        disabledDate(date) {
+          return date.getTime() < Date.now() - 24 * 3600 * 1000;
+        },
+      },
     };
   },
   created() {
@@ -389,24 +541,19 @@ export default {
       this.changeDomTitle({ title: res.data.data.title });
       let data = res.data.data;
       let endTime = moment(data.endTime);
-      // 如果当前时间还是在比赛结束前的时间，需要计算倒计时，同时开启获取比赛公告的定时器
+      this.ensureTimerRunning();
+      // 如果当前时间还是在正式比赛结束前的时间，开启获取比赛公告的定时器
       if (endTime.isAfter(moment(data.now))) {
-        // 实时更新时间
-        this.timer = setInterval(() => {
-          this.$store.commit('nowAdd1s');
-        }, 1000);
-
-        // 每分钟获取一次是否存在未阅读的公告
         this.announceTimer = setInterval(() => {
           let key = buildContestAnnounceKey(this.userInfo.uid, this.contestID);
           let readAnnouncementList = storage.get(key) || [];
-          let data = {
+          let reqData = {
             cid: this.contestID,
             readAnnouncementList: readAnnouncementList,
           };
 
-          api.getContestUserNotReadAnnouncement(data).then((res) => {
-            let newAnnounceList = res.data.data;
+          api.getContestUserNotReadAnnouncement(reqData).then((announceRes) => {
+            let newAnnounceList = announceRes.data.data;
             for (let i = 0; i < newAnnounceList.length; i++) {
               readAnnouncementList.push(newAnnounceList[i].id);
               this.$notify({
@@ -430,6 +577,13 @@ export default {
         }, 60 * 1000);
       }
 
+      if (this.isVpScheduled && this.$route.name !== 'ContestDetails') {
+        this.$router.replace({
+          name: 'ContestDetails',
+          params: { contestID: this.contestID },
+        });
+      }
+
       this.$nextTick((_) => {
         addCodeBtn();
       });
@@ -437,15 +591,135 @@ export default {
   },
   methods: {
     ...mapActions(['changeDomTitle']),
-    formatTooltip(val) {
+    ensureTimerRunning() {
+      const contestActive =
+        this.contest &&
+        this.contest.endTime &&
+        moment(this.contest.endTime).isAfter(this.now);
+      if ((contestActive || this.isVpScheduled || this.isVpRunning) && !this.timer) {
+        this.timer = setInterval(() => {
+          this.$store.commit('nowAdd1s');
+        }, 1000);
+      }
+    },
+    formatTooltip() {
+      if (this.isVpScheduled) {
+        return '00:00:00';
+      }
+      if (this.isVpRunning) {
+        return time.secondFormat(this.BeginToNowDuration);
+      }
       if (this.contest.status == -1) {
-        // 还未开始
         return '00:00:00';
       } else if (this.contest.status == 0) {
-        return time.secondFormat(this.BeginToNowDuration); // 格式化时间
+        return time.secondFormat(this.BeginToNowDuration);
       } else {
         return time.secondFormat(this.contest.duration);
       }
+    },
+    openVpDialog() {
+      this.vpStartMode = 'now';
+      this.vpScheduleTime = moment()
+        .add(10, 'minutes')
+        .seconds(0)
+        .milliseconds(0)
+        .toDate();
+      this.vpDialogVisible = true;
+    },
+    submitStartVp() {
+      let startTime = null;
+      if (this.vpStartMode === 'schedule') {
+        if (!this.vpScheduleTime) {
+          myMessage.warning(this.$i18n.t('m.VP_Schedule_Time_Placeholder'));
+          return;
+        }
+        startTime = this.vpScheduleTime;
+      }
+      this.doStartVp(startTime);
+    },
+    startVpImmediately() {
+      this.doStartVp(null);
+    },
+    doStartVp(startTime) {
+      this.vpLoading = true;
+      api
+        .startContestVp({
+          cid: Number(this.contestID),
+          startTime: startTime,
+        })
+        .then(
+          (res) => {
+            this.vpLoading = false;
+            this.vpDialogVisible = false;
+            const vpInfo = res.data.data;
+            this.$store.commit('now', { now: moment() });
+            this.$store.commit('changeVpInfo', { vpInfo });
+            this.ensureTimerRunning();
+            if (vpInfo && vpInfo.status === CONTEST_STATUS.SCHEDULED) {
+              myMessage.success(this.$i18n.t('m.VP_Scheduled_Toast'));
+              if (this.$route.name !== 'ContestDetails') {
+                this.$router.push({
+                  name: 'ContestDetails',
+                  params: { contestID: this.contestID },
+                });
+              }
+            } else {
+              myMessage.success(this.$i18n.t('m.VP_Started_Toast'));
+              this.$store.dispatch('getContestProblems');
+              if (this.$route.name !== 'ContestProblemList') {
+                this.$router.push({
+                  name: 'ContestProblemList',
+                  params: { contestID: this.contestID },
+                });
+              }
+            }
+          },
+          () => {
+            this.vpLoading = false;
+          }
+        );
+    },
+    cancelScheduledVp() {
+      this.vpLoading = true;
+      api
+        .stopContestVp({ cid: Number(this.contestID) })
+        .then(
+          () => {
+            this.vpLoading = false;
+            this.$store.commit('changeVpInfo', { vpInfo: null });
+            myMessage.info(this.$i18n.t('m.VP_Cancel_Success'));
+          },
+          () => {
+            this.vpLoading = false;
+          }
+        );
+    },
+    confirmStopVp() {
+      this.$confirm(
+        this.$i18n.t('m.VP_Stop_Confirm_Content'),
+        this.$i18n.t('m.VP_Stop_Confirm_Title'),
+        {
+          type: 'warning',
+        }
+      )
+        .then(() => {
+          this.vpLoading = true;
+          api
+            .stopContestVp({ cid: Number(this.contestID) })
+            .then(
+              (res) => {
+                this.vpLoading = false;
+                this.$store.commit('changeVpInfo', { vpInfo: res.data.data });
+                this.$store.commit('changeIncludeVp', { value: true });
+                this.$store.dispatch('getContestProblems');
+                myMessage.success(this.$i18n.t('m.VP_Stopped_Toast'));
+              },
+              () => {
+                this.vpLoading = false;
+              }
+            );
+        })
+        .catch(() => {});
     },
     checkPassword() {
       if (this.contestPassword === '') {
@@ -454,12 +728,13 @@ export default {
       }
       this.btnLoading = true;
       api.registerContest(this.contestID + '', this.contestPassword).then(
-        (res) => {
+        () => {
           myMessage.success(this.$i18n.t('m.Register_contest_successfully'));
           this.$store.commit('contestIntoAccess', { intoAccess: true });
+          this.$store.commit('contestSubmitAccess', { submitAccess: true });
           this.btnLoading = false;
         },
-        (res) => {
+        () => {
           this.btnLoading = false;
         }
       );
@@ -470,19 +745,20 @@ export default {
         this.$router.push({ name: name });
       }
     },
-    toGroupContestList(gid){
+    toGroupContestList(gid) {
       this.$router.push({
         name: 'GroupContestList',
         params: {
           groupID: gid,
         },
-      })
+      });
     },
   },
   computed: {
     ...mapState({
       contest: (state) => state.contest.contest,
       now: (state) => state.contest.now,
+      vpInfo: (state) => state.contest.vpInfo,
     }),
     ...mapGetters([
       'contestMenuDisabled',
@@ -493,11 +769,28 @@ export default {
       'BeginToNowDuration',
       'isContestAdmin',
       'isSuperAdmin',
+      'isAuthenticated',
       'ContestRealTimePermission',
       'passwordFormVisible',
       'userInfo',
       'websiteConfig',
+      'isContestVpAllowed',
+      'vpStatus',
+      'isVpScheduled',
+      'isVpRunning',
+      'isVpEnded',
+      'isVpSealed',
     ]),
+    showVpPanel() {
+      return (
+        this.isAuthenticated &&
+        this.isContestVpAllowed &&
+        !this.passwordFormVisible
+      );
+    },
+    formattedDuration() {
+      return time.secondFormat(this.contest.duration || 0);
+    },
     progressValue: {
       get: function() {
         return this.$store.getters.progressValue;
@@ -505,30 +798,51 @@ export default {
       set: function() {},
     },
     timeStep() {
-      // 时间段平分滑条长度
-      return 100 / this.contest.duration;
+      return this.contest.duration ? 100 / this.contest.duration : 1;
     },
     countdownColor() {
-      if (this.contestStatus) {
+      if (this.isVpScheduled) {
+        return 'color:' + CONTEST_STATUS_REVERSE[CONTEST_STATUS.SCHEDULED].color;
+      }
+      if (this.isVpRunning) {
+        return 'color:' + CONTEST_STATUS_REVERSE[CONTEST_STATUS.RUNNING].color;
+      }
+      if (this.contestStatus != null && CONTEST_STATUS_REVERSE[this.contestStatus]) {
         return 'color:' + CONTEST_STATUS_REVERSE[this.contestStatus].color;
       }
     },
     showAdminHelper() {
-      return this.isContestAdmin && this.contestRuleType === RULE_TYPE.ACM;
+      return (
+        this.isContestAdmin &&
+        this.contestRuleType === RULE_TYPE.ACM &&
+        !this.isVpRunning
+      );
     },
-    showScrollBoard(){
-      return this.isContestAdmin && this.contestRuleType === RULE_TYPE.ACM;
+    showScrollBoard() {
+      return (
+        this.isContestAdmin &&
+        this.contestRuleType === RULE_TYPE.ACM &&
+        !this.isVpRunning
+      );
     },
     contestEnded() {
-      return this.contestStatus === CONTEST_STATUS.ENDED;
+      return this.contestStatus === CONTEST_STATUS.ENDED && !this.isVpRunning;
     },
-    isContainsAfterContestJudge:{
-      get () {
+    isContainsAfterContestJudge: {
+      get() {
         return this.$store.state.contest.isContainsAfterContestJudge;
       },
-      set (value) {
-        this.$store.commit('changeContainsAfterContestJudge', {value: value})
-      }
+      set(value) {
+        this.$store.commit('changeContainsAfterContestJudge', { value: value });
+      },
+    },
+    includeVp: {
+      get() {
+        return this.$store.state.contest.includeVp;
+      },
+      set(value) {
+        this.$store.commit('changeIncludeVp', { value: value });
+      },
     },
   },
   watch: {
@@ -541,6 +855,16 @@ export default {
       }
       this.contestID = newVal.params.contestID;
       this.changeDomTitle({ title: this.contest.title });
+    },
+    vpStatus(newVal, oldVal) {
+      if (oldVal === CONTEST_STATUS.SCHEDULED && newVal === CONTEST_STATUS.RUNNING) {
+        myMessage.success(this.$i18n.t('m.VP_Started_Toast'));
+        this.$store.dispatch('getContestProblems');
+      } else if (oldVal === CONTEST_STATUS.RUNNING && newVal === CONTEST_STATUS.ENDED) {
+        this.$store.commit('changeIncludeVp', { value: true });
+        this.$store.dispatch('getContestProblems');
+        myMessage.info(this.$i18n.t('m.VP_Ended_Toast'));
+      }
     },
   },
   beforeDestroy() {
@@ -618,5 +942,76 @@ export default {
 .password-form-tips {
   text-align: center;
   font-size: 14px;
+}
+.vp-banner {
+  margin-top: 14px;
+}
+.vp-banner-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  border: 1px solid #e4e7ed;
+  background: #f8fafc;
+}
+.vp-banner-inner.is-running {
+  background: #f0f9eb;
+  border-color: #c2e7b0;
+}
+.vp-banner-inner.is-scheduled {
+  background: #fdf6ec;
+  border-color: #f5dab1;
+}
+.vp-banner-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: #606266;
+}
+.vp-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.vp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.vp-badge.is-running {
+  background: #19be6b;
+  color: #fff;
+}
+.vp-badge.is-sealed {
+  background: #e6a23c;
+  color: #fff;
+}
+.vp-badge.is-scheduled {
+  background: #e6a23c;
+  color: #fff;
+}
+.vp-badge.is-ended {
+  background: #722ed1;
+  color: #fff;
+}
+.vp-dialog-rules {
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #f4f6f9;
+  color: #606266;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.vp-dialog-rules p {
+  margin: 0;
 }
 </style>

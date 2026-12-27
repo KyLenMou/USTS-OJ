@@ -160,6 +160,7 @@ CREATE TABLE `contest` (
   `award_type` int(11) DEFAULT '0' COMMENT '奖项类型：0(不设置),1(设置占比),2(设置人数)',
   `award_config` text DEFAULT NULL COMMENT '奖项配置 json',
   `allow_end_submit` tinyint(1) DEFAULT '0' COMMENT '是否允许比赛结束后进行提交',
+  `allow_vp` tinyint(1) NOT NULL DEFAULT '1' COMMENT '是否允许赛后虚拟参赛(VP)',
   `gmt_create` datetime DEFAULT CURRENT_TIMESTAMP,
   `gmt_modified` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`,`uid`),
@@ -264,6 +265,7 @@ CREATE TABLE `contest_record` (
   `use_time` int(11) DEFAULT NULL COMMENT '运行耗时',
   `first_blood` tinyint(1) DEFAULT '0' COMMENT '是否为一血AC(废弃)',
   `checked` tinyint(1) DEFAULT '0' COMMENT 'AC是否已校验',
+  `vp_id` bigint(20) unsigned DEFAULT NULL COMMENT '关联VP场次ID，正式赛与普通赛后提交为NULL',
   `gmt_create` datetime DEFAULT CURRENT_TIMESTAMP,
   `gmt_modified` datetime DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`,`submit_id`),
@@ -273,12 +275,32 @@ CREATE TABLE `contest_record` (
   KEY `submit_id` (`submit_id`),
   KEY `index_cid` (`cid`),
   KEY `index_time` (`time`),
+  KEY `idx_contest_record_vp_id` (`cid`, `vp_id`),
   CONSTRAINT `contest_record_ibfk_1` FOREIGN KEY (`cid`) REFERENCES `contest` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
   CONSTRAINT `contest_record_ibfk_2` FOREIGN KEY (`uid`) REFERENCES `user_info` (`uuid`) ON DELETE CASCADE ON UPDATE CASCADE,
   CONSTRAINT `contest_record_ibfk_3` FOREIGN KEY (`pid`) REFERENCES `problem` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
   CONSTRAINT `contest_record_ibfk_4` FOREIGN KEY (`cpid`) REFERENCES `contest_problem` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
   CONSTRAINT `contest_record_ibfk_5` FOREIGN KEY (`submit_id`) REFERENCES `judge` (`submit_id`) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB AUTO_INCREMENT=1 DEFAULT CHARSET=utf8;
+
+/*Table structure for table `contest_vp` */
+
+DROP TABLE IF EXISTS `contest_vp`;
+
+CREATE TABLE `contest_vp` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT COMMENT 'VP场次主键ID',
+  `cid` bigint(20) unsigned NOT NULL COMMENT '比赛ID',
+  `uid` varchar(32) NOT NULL COMMENT '用户UUID',
+  `start_time` datetime NOT NULL COMMENT 'VP开始时间（支持立即开始或预约未来时间）',
+  `end_time` datetime NOT NULL COMMENT 'VP计划结束时间（start_time + contest.duration）',
+  `status` tinyint(4) NOT NULL DEFAULT '0' COMMENT '0:正常(待开赛/进行中/自然结束), 1:手动提前结束, 2:已取消或重开归档',
+  `actual_end_time` datetime DEFAULT NULL COMMENT '手动提前结束时的实际结束时间',
+  `gmt_create` datetime DEFAULT CURRENT_TIMESTAMP,
+  `gmt_modified` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_contest_vp_cid_uid` (`cid`, `uid`, `id`),
+  KEY `idx_contest_vp_cid_status` (`cid`, `status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='比赛虚拟参赛(VP)场次记录表';
 
 /*Table structure for table `contest_register` */
 

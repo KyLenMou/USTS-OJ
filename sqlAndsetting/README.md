@@ -14,3 +14,9 @@
    - [hoj-learning-guide.sql](hoj-learning-guide.sql)（创建 `learning_stage` / `learning_node` 表，并在两表均为空时初始化默认 6 分支 25 节点算法技能树数据）
 2. 若线上库已导入早期 4 阶段 10 节点默认模板且尚未在后台自定义配置，如需切换为 25 节点技能树，可先备份数据库，再清空 `learning_node` / `learning_stage` 后重新执行 `hoj-learning-guide.sql`。
 3. 全新部署直接导入 [hoj.sql](hoj.sql) 即可，已包含上述表结构与 25 节点初始数据。
+
+## 比赛虚拟参赛（Contest VP）增量升级说明
+
+1. 已有线上库升级比赛虚拟参赛（VP）功能时，**同样无需重跑 `hoj-update.sql`**，直接对 `hoj` 库执行一次独立条件幂等脚本（无存储过程，重复执行安全）：
+   - [hoj-contest-vp.sql](hoj-contest-vp.sql)（创建 `contest_vp` 场次表，条件新增 `contest.allow_vp` 默认开启开关与 `contest_record.vp_id` 榜单隔离字段及联合索引）
+2. 全新部署直接导入 [hoj.sql](hoj.sql) 即可，已包含上述表结构与字段。

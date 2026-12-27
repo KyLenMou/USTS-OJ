@@ -643,6 +643,20 @@ const ojApi = {
     })
   },
 
+  // 开启或预约比赛虚拟参赛(VP)
+  startContestVp(data) {
+    return ajax('/api/start-contest-vp', 'post', {
+      data
+    })
+  },
+
+  // 取消预约或提前结束比赛虚拟参赛(VP)
+  stopContestVp(data) {
+    return ajax('/api/stop-contest-vp', 'post', {
+      data
+    })
+  },
+
   // 获取比赛打印文本列表
   getContestPrintList(params) {
     return ajax('/api/get-contest-print', 'get', {

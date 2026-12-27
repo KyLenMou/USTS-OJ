@@ -544,5 +544,6 @@ export const m = {
   Admin_Guide_Confirm_Title: 'Confirm',
   Admin_Guide_Confirm_Del_Stage: 'Delete stage "{code} · {title}" and all its topic nodes?',
   Admin_Guide_Confirm_Del_Node: 'Delete topic node "{title}"?',
-  Admin_Guide_Doc_Json_Invalid: 'Invalid Reference JSON: must be a JSON array of objects with title and valid http(s) or relative / URLs'
+  Admin_Guide_Doc_Json_Invalid: 'Invalid Reference JSON: must be a JSON array of objects with title and valid http(s) or relative / URLs',
+  Allow_Virtual_Participation: 'Allow Virtual Participation (VP)'
 }

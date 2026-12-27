@@ -17,8 +17,10 @@ import top.hcode.hoj.common.exception.StatusForbiddenException;
 import top.hcode.hoj.common.exception.StatusSystemErrorException;
 import top.hcode.hoj.dao.contest.ContestEntityService;
 import top.hcode.hoj.dao.contest.ContestRegisterEntityService;
+import top.hcode.hoj.dao.contest.ContestVpEntityService;
 import top.hcode.hoj.pojo.entity.contest.Contest;
 import top.hcode.hoj.pojo.entity.contest.ContestRegister;
+import top.hcode.hoj.pojo.entity.contest.ContestVp;
 import top.hcode.hoj.pojo.vo.AdminContestVO;
 import top.hcode.hoj.pojo.vo.ContestAwardConfigVO;
 import top.hcode.hoj.shiro.AccountProfile;
@@ -44,6 +46,9 @@ public class AdminContestManager {
 
     @Autowired
     private ContestRegisterEntityService contestRegisterEntityService;
+
+    @Autowired
+    private ContestVpEntityService contestVpEntityService;
 
     @Autowired
     private ContestValidator contestValidator;
@@ -106,6 +111,10 @@ public class AdminContestManager {
             adminContestVo.setAwardConfigList(new ArrayList<>());
         }
 
+        if (adminContestVo.getAllowVp() == null) {
+            adminContestVo.setAllowVp(true);
+        }
+
         return adminContestVo;
     }
 
@@ -117,6 +126,9 @@ public class AdminContestManager {
         if (!isOk) { // 删除成功
             throw new StatusFailException("删除失败");
         }
+        if (contestVpEntityService != null) {
+            contestVpEntityService.remove(new QueryWrapper<ContestVp>().eq("cid", cid));
+        }
         AccountProfile userRolesVo = (AccountProfile) SecurityUtils.getSubject().getPrincipal();
         log.info("[{}],[{}],cid:[{}],operatorUid:[{}],operatorUsername:[{}]",
                 "Admin_Contest", "Delete", cid, userRolesVo.getUid(), userRolesVo.getUsername());
@@ -126,6 +138,9 @@ public class AdminContestManager {
         contestValidator.validateContest(adminContestVo);
 
         Contest contest = BeanUtil.copyProperties(adminContestVo, Contest.class, "starAccount");
+        if (contest.getAllowVp() == null) {
+            contest.setAllowVp(true);
+        }
         JSONObject accountJson = new JSONObject();
         if (adminContestVo.getStarAccount() == null) {
             accountJson.set("star_account", new ArrayList<>());
@@ -178,6 +193,9 @@ public class AdminContestManager {
             throw new StatusForbiddenException("对不起，你无权限操作！");
         }
         Contest contest = BeanUtil.copyProperties(adminContestVo, Contest.class, "starAccount");
+        if (contest.getAllowVp() == null) {
+            contest.setAllowVp(true);
+        }
 
         JSONObject accountJson = new JSONObject();
         accountJson.set("star_account", adminContestVo.getStarAccount());

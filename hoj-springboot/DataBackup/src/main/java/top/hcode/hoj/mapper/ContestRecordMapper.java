@@ -42,4 +42,16 @@ public interface ContestRecordMapper extends BaseMapper<ContestRecord> {
                                               @Param("cid") Long cid,
                                               @Param("externalCidList") List<Integer> externalCidList,
                                               @Param("time") Long time);
+
+    List<ContestRecordVO> getVpACMContestRecord(@Param("cid") Long cid,
+                                                @Param("vpId") Long vpId,
+                                                @Param("maxTime") Long maxTime);
+
+    List<ContestRecordVO> getVpOIContestRecordByRecentSubmission(@Param("cid") Long cid,
+                                                                 @Param("vpId") Long vpId,
+                                                                 @Param("maxTime") Long maxTime);
+
+    List<ContestRecordVO> getVpOIContestRecordByHighestSubmission(@Param("cid") Long cid,
+                                                                  @Param("vpId") Long vpId,
+                                                                  @Param("maxTime") Long maxTime);
 }

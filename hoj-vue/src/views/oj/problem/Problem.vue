@@ -1918,6 +1918,7 @@ export default {
       "contestRuleType",
       "ContestRealTimePermission",
       "contestStatus",
+      "isVpRunning",
       "isAuthenticated",
       "canSubmit",
       "websiteConfig"
@@ -1926,7 +1927,7 @@ export default {
       return this.$store.state.contest.contest;
     },
     contestEnded() {
-      return this.contestStatus === CONTEST_STATUS.ENDED;
+      return this.contestStatus === CONTEST_STATUS.ENDED && !this.isVpRunning;
     },
     submissionStatus() {
       return {

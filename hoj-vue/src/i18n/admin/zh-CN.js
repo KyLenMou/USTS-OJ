@@ -542,5 +542,6 @@ export const m = {
   Admin_Guide_Confirm_Title: '提示',
   Admin_Guide_Confirm_Del_Stage: '确定删除阶段「{code} · {title}」及其下属全部知识节点？',
   Admin_Guide_Confirm_Del_Node: '确定删除知识节点「{title}」？',
-  Admin_Guide_Doc_Json_Invalid: '参考资料 JSON 格式有误：需为包含 title 与合法 http(s)/站内相对链接的 JSON 数组'
+  Admin_Guide_Doc_Json_Invalid: '参考资料 JSON 格式有误：需为包含 title 与合法 http(s)/站内相对链接的 JSON 数组',
+  Allow_Virtual_Participation: '允许赛后虚拟参赛 (VP)'
 }

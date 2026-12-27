@@ -20,6 +20,7 @@ import top.hcode.hoj.exception.AccessException;
 import top.hcode.hoj.pojo.dto.LastAcceptedCodeVO;
 import top.hcode.hoj.pojo.dto.PidListDTO;
 import top.hcode.hoj.pojo.entity.contest.Contest;
+import top.hcode.hoj.pojo.entity.contest.ContestVp;
 import top.hcode.hoj.pojo.entity.judge.Judge;
 import top.hcode.hoj.pojo.entity.problem.*;
 import top.hcode.hoj.pojo.vo.*;
@@ -77,6 +78,9 @@ public class ProblemManager {
 
     @Autowired
     private ContestManager contestManager;
+
+    @Autowired
+    private ContestVpManager contestVpManager;
 
     /**
      * @MethodName getProblemList
@@ -156,28 +160,42 @@ public class ProblemManager {
         boolean isContainsContestEndJudge = false;
         long contestEndTime = 0L;
         Contest contest = null;
+        ContestVp runningVp = null;
+        Date now = new Date();
         if (pidListDto.getIsContestProblemList()) {
             contest = contestEntityService.getById(pidListDto.getCid());
             if (contest == null) {
                 throw new StatusNotFoundException("错误：该比赛不存在！");
             }
             isACMContest = contest.getType().intValue() == Constants.Contest.TYPE_ACM.getCode();
+            runningVp = contestVpManager != null ? contestVpManager.getRunningVp(contest, userRolesVo.getUid(), now) : null;
             isContainsContestEndJudge = Objects.equals(contest.getAllowEndSubmit(), true)
                     && Objects.equals(pidListDto.getContainsEnd(), true);
             contestEndTime = contest.getEndTime().getTime();
         }
         boolean isSealRank = false;
+        Date vpSealStartTime = null;
         if (!isACMContest && CollectionUtil.isNotEmpty(judges)) {
-            isSealRank = contestValidator.isSealRank(userRolesVo.getUid(), contest, false,
-                    SecurityUtils.getSubject().hasRole("root"));
+            if (runningVp != null) {
+                isSealRank = contestVpManager.isVpSealed(contest, runningVp, now);
+                vpSealStartTime = contestVpManager.getVpSealStartTime(contest, runningVp);
+            } else {
+                isSealRank = contestValidator.isSealRank(userRolesVo.getUid(), contest, false,
+                        SecurityUtils.getSubject().hasRole("root"));
+            }
         }
         for (Judge judge : judges) {
 
             HashMap<String, Object> temp = new HashMap<>();
             if (pidListDto.getIsContestProblemList()) { // 如果是比赛的题目列表状态
 
-                // 如果是隐藏比赛后的提交，需要判断提交时间进行过滤
-                if (!isContainsContestEndJudge && judge.getSubmitTime().getTime() >= contestEndTime) {
+                if (runningVp != null) {
+                    if (judge.getSubmitTime().before(runningVp.getStartTime())
+                            || !judge.getSubmitTime().before(runningVp.getEndTime())) {
+                        continue;
+                    }
+                } else if (!isContainsContestEndJudge && judge.getSubmitTime().getTime() >= contestEndTime) {
+                    // 如果是隐藏比赛后的提交，需要判断提交时间进行过滤
                     continue;
                 }
 
@@ -186,7 +204,9 @@ public class ProblemManager {
                         // IO比赛的，如果还未写入，则使用最新一次提交的结果
                         // 判断该提交是否为封榜之后的提交,OI赛制封榜后的提交看不到提交结果，
                         // 只有比赛结束可以看到,比赛管理员与超级管理员的提交除外
-                        if (isSealRank) {
+                        boolean maskOiResult = isSealRank
+                                && (vpSealStartTime == null || !judge.getSubmitTime().before(vpSealStartTime));
+                        if (maskOiResult) {
                             temp.put("status", Constants.Judge.STATUS_SUBMITTED_UNKNOWN_RESULT.getStatus());
                             temp.put("score", null);
                         } else {

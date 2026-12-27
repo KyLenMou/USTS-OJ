@@ -13,6 +13,7 @@ import top.hcode.hoj.dao.contest.ContestRecordEntityService;
 import top.hcode.hoj.dao.group.GroupMemberEntityService;
 import top.hcode.hoj.dao.user.UserInfoEntityService;
 import top.hcode.hoj.pojo.entity.contest.Contest;
+import top.hcode.hoj.pojo.entity.contest.ContestVp;
 import top.hcode.hoj.pojo.entity.group.GroupMember;
 import top.hcode.hoj.pojo.vo.ACMContestRankVO;
 import top.hcode.hoj.pojo.vo.ContestAwardConfigVO;
@@ -45,6 +46,9 @@ public class ContestCalculateRankManager {
     @Autowired
     private GroupMemberEntityService groupMemberEntityService;
 
+    @Resource
+    private ContestVpManager contestVpManager;
+
     public List<ACMContestRankVO> calcACMRank(boolean isOpenSealRank,
                                               boolean removeStar,
                                               Contest contest,
@@ -63,6 +67,29 @@ public class ContestCalculateRankManager {
                 isContainsAfterContestJudge);
     }
 
+    public List<ACMContestRankVO> calcACMRank(boolean isOpenSealRank,
+                                              boolean removeStar,
+                                              Contest contest,
+                                              String currentUserId,
+                                              List<String> concernedList,
+                                              List<Integer> externalCidList,
+                                              boolean isContainsAfterContestJudge,
+                                              ContestVp activeRunningVp,
+                                              Date replayNow,
+                                              boolean includeVp) {
+        return calcACMRankInternal(isOpenSealRank,
+                removeStar,
+                contest,
+                currentUserId,
+                concernedList,
+                externalCidList,
+                false,
+                null,
+                isContainsAfterContestJudge,
+                activeRunningVp,
+                replayNow,
+                includeVp);
+    }
 
     public List<OIContestRankVO> calcOIRank(Boolean isOpenSealRank,
                                             Boolean removeStar,
@@ -71,7 +98,6 @@ public class ContestCalculateRankManager {
                                             List<String> concernedList,
                                             List<Integer> externalCidList,
                                             Boolean isContainsAfterContestJudge) {
-
         return calcOIRank(isOpenSealRank,
                 removeStar,
                 contest,
@@ -83,22 +109,30 @@ public class ContestCalculateRankManager {
                 isContainsAfterContestJudge);
     }
 
+    public List<OIContestRankVO> calcOIRank(boolean isOpenSealRank,
+                                            boolean removeStar,
+                                            Contest contest,
+                                            String currentUserId,
+                                            List<String> concernedList,
+                                            List<Integer> externalCidList,
+                                            boolean isContainsAfterContestJudge,
+                                            ContestVp activeRunningVp,
+                                            Date replayNow,
+                                            boolean includeVp) {
+        return calcOIRankInternal(isOpenSealRank,
+                removeStar,
+                contest,
+                currentUserId,
+                concernedList,
+                externalCidList,
+                false,
+                null,
+                isContainsAfterContestJudge,
+                activeRunningVp,
+                replayNow,
+                includeVp);
+    }
 
-    /**
-     * @param isOpenSealRank  是否是查询封榜后的数据
-     * @param removeStar      是否需要移除打星队伍
-     * @param contest         比赛实体信息
-     * @param currentUserId   当前查看榜单的用户uuid,不为空则将该数据复制一份放置列表最前
-     * @param concernedList   关注的用户（uuid）列表
-     * @param externalCidList 榜单额外显示的比赛列表
-     * @param useCache        是否对初始排序计算的结果进行缓存
-     * @param cacheTime       缓存的时间 单位秒
-     * @param isContainsAfterContestJudge   是否包含比赛结束后的提交
-     * @MethodName calcACMRank
-     * @Description TODO
-     * @Return
-     * @Since 2021/12/10
-     */
     public List<ACMContestRankVO> calcACMRank(boolean isOpenSealRank,
                                               boolean removeStar,
                                               Contest contest,
@@ -108,61 +142,115 @@ public class ContestCalculateRankManager {
                                               boolean useCache,
                                               Long cacheTime,
                                               boolean isContainsAfterContestJudge) {
+        return calcACMRankInternal(isOpenSealRank,
+                removeStar,
+                contest,
+                currentUserId,
+                concernedList,
+                externalCidList,
+                useCache,
+                cacheTime,
+                isContainsAfterContestJudge,
+                null,
+                null,
+                false);
+    }
+
+    private List<ACMContestRankVO> calcACMRankInternal(boolean isOpenSealRank,
+                                                       boolean removeStar,
+                                                       Contest contest,
+                                                       String currentUserId,
+                                                       List<String> concernedList,
+                                                       List<Integer> externalCidList,
+                                                       boolean useCache,
+                                                       Long cacheTime,
+                                                       boolean isContainsAfterContestJudge,
+                                                       ContestVp activeRunningVp,
+                                                       Date replayNow,
+                                                       boolean includeVp) {
+        boolean isVpReplay = activeRunningVp != null;
+        boolean isMergedVpView = !isVpReplay
+                && includeVp
+                && !isOpenSealRank
+                && Objects.equals(contest.getStatus(), Constants.Contest.STATUS_ENDED.getCode())
+                && !Boolean.FALSE.equals(contest.getAllowVp());
+
         List<ACMContestRankVO> orderResultList;
-        Long minSealRankTime = null;
-        Long maxSealRankTime = null;
-        if (useCache) {
-            String key = null;
+        if (isVpReplay) {
+            Date current = replayNow != null ? replayNow : new Date();
+            long elapsedSec = contestVpManager.getElapsedSeconds(contest, activeRunningVp, current);
+            long sealOffset = contestVpManager.getSealOffsetSeconds(contest);
+            boolean isVpSealed = sealOffset >= 0 && elapsedSec >= sealOffset;
+            Long minSealRankTime = isVpSealed ? sealOffset : null;
+            Long maxSealRankTime = isVpSealed ? contest.getDuration() + 1L : null;
+            orderResultList = getACMOrderRank(contest, isVpSealed, minSealRankTime, maxSealRankTime,
+                    externalCidList, false, activeRunningVp, elapsedSec, false);
+        } else if (isMergedVpView) {
+            orderResultList = getACMOrderRank(contest, false, null, null,
+                    externalCidList, isContainsAfterContestJudge, null, null, true);
+        } else if (useCache) {
+            String key;
             if (isContainsAfterContestJudge) {
                 key = Constants.Contest.CONTEST_RANK_CAL_RESULT_CACHE.getName() + "_" + contest.getId();
-            }else{
+            } else {
                 key = Constants.Contest.CONTEST_RANK_CAL_RESULT_CACHE.getName() + "_contains_after_" + contest.getId();
             }
             orderResultList = (List<ACMContestRankVO>) redisUtils.get(key);
             if (orderResultList == null) {
+                Long minSealRankTime = null;
+                Long maxSealRankTime = null;
                 if (isOpenSealRank) {
                     minSealRankTime = DateUtil.between(contest.getStartTime(), contest.getSealRankTime(), DateUnit.SECOND);
                     maxSealRankTime = contest.getDuration();
                 }
-                orderResultList = getACMOrderRank(contest, isOpenSealRank, minSealRankTime, maxSealRankTime, externalCidList, isContainsAfterContestJudge);
+                orderResultList = getACMOrderRank(contest, isOpenSealRank, minSealRankTime, maxSealRankTime,
+                        externalCidList, isContainsAfterContestJudge, null, null, false);
                 redisUtils.set(key, orderResultList, cacheTime);
             }
         } else {
+            Long minSealRankTime = null;
+            Long maxSealRankTime = null;
             if (isOpenSealRank) {
                 minSealRankTime = DateUtil.between(contest.getStartTime(), contest.getSealRankTime(), DateUnit.SECOND);
                 maxSealRankTime = contest.getDuration();
             }
-            orderResultList = getACMOrderRank(contest, isOpenSealRank, minSealRankTime, maxSealRankTime, externalCidList, isContainsAfterContestJudge);
+            orderResultList = getACMOrderRank(contest, isOpenSealRank, minSealRankTime, maxSealRankTime,
+                    externalCidList, isContainsAfterContestJudge, null, null, false);
         }
 
-        // 需要打星的用户名列表
         HashMap<String, Boolean> starAccountMap = starAccountToMap(contest.getStarAccount());
 
         Queue<ContestAwardConfigVO> awardConfigVoList = null;
         boolean isNeedSetAward = contest.getAwardType() != null && contest.getAwardType() > 0;
         if (removeStar) {
-            // 如果选择了移除打星队伍，同时该用户属于打星队伍，则将其移除
-            orderResultList.removeIf(acmContestRankVo -> starAccountMap.containsKey(acmContestRankVo.getUsername()));
+            orderResultList.removeIf(vo -> !Boolean.TRUE.equals(vo.getIsVp()) && starAccountMap.containsKey(vo.getUsername()));
             if (isNeedSetAward) {
-                awardConfigVoList = getContestAwardConfigList(contest.getAwardConfig(), contest.getAwardType(), orderResultList.size());
+                int officialCount = (int) orderResultList.stream().filter(e -> !Boolean.TRUE.equals(e.getIsVp())).count();
+                awardConfigVoList = getContestAwardConfigList(contest.getAwardConfig(), contest.getAwardType(), officialCount);
             }
         } else {
             if (isNeedSetAward) {
                 if (contest.getAwardType() == 1) {
-                    long count = orderResultList.stream().filter(e -> !starAccountMap.containsKey(e.getUsername())).count();
+                    long count = orderResultList.stream()
+                            .filter(e -> !Boolean.TRUE.equals(e.getIsVp()) && !starAccountMap.containsKey(e.getUsername()))
+                            .count();
                     awardConfigVoList = getContestAwardConfigList(contest.getAwardConfig(), contest.getAwardType(), (int) count);
                 } else {
-                    awardConfigVoList = getContestAwardConfigList(contest.getAwardConfig(), contest.getAwardType(), orderResultList.size());
+                    int officialCount = (int) orderResultList.stream().filter(e -> !Boolean.TRUE.equals(e.getIsVp())).count();
+                    awardConfigVoList = getContestAwardConfigList(contest.getAwardConfig(), contest.getAwardType(), officialCount);
                 }
             }
         }
-        // 记录当前用户排名数据和关注列表的用户排名数据
-        List<ACMContestRankVO> topACMRankVoList = new ArrayList<>();
-        boolean needAddConcernedUser = false;
+
+        List<ACMContestRankVO> currentUserTopList = new ArrayList<>();
+        List<ACMContestRankVO> concernedTopList = new ArrayList<>();
+        Set<String> concernedSet = new HashSet<>();
         if (!CollectionUtils.isEmpty(concernedList)) {
-            needAddConcernedUser = true;
-            // 移除关注列表与当前用户重复
-            concernedList.remove(currentUserId);
+            for (String uid : concernedList) {
+                if (!Objects.equals(uid, currentUserId)) {
+                    concernedSet.add(uid);
+                }
+            }
         }
 
         int rankNum = 1;
@@ -171,15 +259,14 @@ public class ContestCalculateRankManager {
         ContestAwardConfigVO configVo = null;
         for (int i = 0; i < len; i++) {
             ACMContestRankVO currentACMRankVo = orderResultList.get(i);
-            if (!removeStar && starAccountMap.containsKey(currentACMRankVo.getUsername())) {
-                // 打星队伍排名为-1
+            boolean isVpRow = Boolean.TRUE.equals(currentACMRankVo.getIsVp());
+            if (!isVpRow && !removeStar && starAccountMap.containsKey(currentACMRankVo.getUsername())) {
                 currentACMRankVo.setRank(-1);
                 currentACMRankVo.setIsWinAward(false);
             } else {
                 if (rankNum == 1) {
                     currentACMRankVo.setRank(rankNum);
                 } else {
-                    // 当前用户的总罚时和AC数跟前一个用户一样的话，同时前一个不应该为打星，排名则一样
                     if (Objects.equals(lastACMRankVo.getAc(), currentACMRankVo.getAc())
                             && lastACMRankVo.getTotalTime().equals(currentACMRankVo.getTotalTime())) {
                         currentACMRankVo.setRank(lastACMRankVo.getRank());
@@ -188,7 +275,7 @@ public class ContestCalculateRankManager {
                     }
                 }
 
-                if (isNeedSetAward && currentACMRankVo.getAc() > 0) {
+                if (!isVpRow && isNeedSetAward && currentACMRankVo.getAc() > 0) {
                     if (configVo == null || configVo.getNum() == 0) {
                         if (!awardConfigVoList.isEmpty()) {
                             configVo = awardConfigVoList.poll();
@@ -215,130 +302,145 @@ public class ContestCalculateRankManager {
                 lastACMRankVo = currentACMRankVo;
                 rankNum++;
             }
-            // 默认将请求用户的排名置为最顶
-            if (!StringUtils.isEmpty(currentUserId) &&
-                    currentACMRankVo.getUid().equals(currentUserId)) {
-                topACMRankVoList.add(0, currentACMRankVo);
-            }
 
-            // 需要添加关注用户
-            if (needAddConcernedUser) {
-                if (concernedList.contains(currentACMRankVo.getUid())) {
-                    topACMRankVoList.add(currentACMRankVo);
+            if (!StringUtils.isEmpty(currentUserId) && currentACMRankVo.getUid().equals(currentUserId)) {
+                if (!isVpReplay || isVpRow) {
+                    currentUserTopList.add(currentACMRankVo);
                 }
             }
+            if (concernedSet.contains(currentACMRankVo.getUid())) {
+                concernedTopList.add(currentACMRankVo);
+            }
         }
+
+        List<ACMContestRankVO> topACMRankVoList = new ArrayList<>(currentUserTopList.size() + concernedTopList.size() + orderResultList.size());
+        topACMRankVoList.addAll(currentUserTopList);
+        topACMRankVoList.addAll(concernedTopList);
         topACMRankVoList.addAll(orderResultList);
         return topACMRankVoList;
     }
-
 
     private List<ACMContestRankVO> getACMOrderRank(Contest contest,
                                                    Boolean isOpenSealRank,
                                                    Long minSealRankTime,
                                                    Long maxSealRankTime,
                                                    List<Integer> externalCidList,
-                                                   Boolean isContainsAfterContestJudge) {
-
-
-        List<ContestRecordVO> contestRecordList = contestRecordEntityService.getACMContestRecord(contest.getUid(),
+                                                   Boolean isContainsAfterContestJudge,
+                                                   ContestVp activeRunningVp,
+                                                   Long replayElapsedSec,
+                                                   boolean includeAllValidVp) {
+        List<ContestRecordVO> officialRecords = contestRecordEntityService.getACMContestRecord(contest.getUid(),
                 contest.getId(),
                 externalCidList,
                 contest.getStartTime());
-
         List<String> superAdminUidList = getSuperAdminUidList(contest.getGid());
 
+        List<ContestRecordVO> combinedRecords = new ArrayList<>(officialRecords.size());
+        for (ContestRecordVO record : officialRecords) {
+            if (record.getVpId() != null) {
+                continue;
+            }
+            if (superAdminUidList.contains(record.getUid())) {
+                continue;
+            }
+            boolean isAfterContestJudge = record.getSubmitTime().getTime() >= contest.getEndTime().getTime();
+            boolean isBeforeContestJudge = record.getSubmitTime().getTime() < contest.getStartTime().getTime();
+            if (isBeforeContestJudge) {
+                continue;
+            }
+            if (activeRunningVp != null) {
+                if (isAfterContestJudge || record.getTime() == null || record.getTime() < 0 || record.getTime() > replayElapsedSec) {
+                    continue;
+                }
+            } else if ((!isContainsAfterContestJudge || isOpenSealRank) && isAfterContestJudge) {
+                continue;
+            }
+            combinedRecords.add(record);
+        }
+
+        if (activeRunningVp != null) {
+            List<ContestRecordVO> vpRecords = contestRecordEntityService.getVpACMContestRecord(
+                    contest.getId(), activeRunningVp.getId(), replayElapsedSec);
+            if (!CollectionUtils.isEmpty(vpRecords)) {
+                combinedRecords.addAll(vpRecords);
+            }
+        } else if (includeAllValidVp) {
+            List<ContestRecordVO> vpRecords = contestRecordEntityService.getVpACMContestRecord(
+                    contest.getId(), null, contest.getDuration());
+            if (!CollectionUtils.isEmpty(vpRecords)) {
+                combinedRecords.addAll(vpRecords);
+            }
+        }
+
+        if (activeRunningVp != null || includeAllValidVp) {
+            combinedRecords.sort(Comparator.comparing((ContestRecordVO r) -> r.getTime() != null ? r.getTime() : 0L)
+                    .thenComparing(r -> r.getId() != null ? r.getId() : 0L));
+        }
+
         List<ACMContestRankVO> result = new ArrayList<>();
-
-        HashMap<String, Integer> uidMapIndex = new HashMap<>();
-
+        HashMap<String, Integer> participantMapIndex = new HashMap<>();
         int index = 0;
-
         HashMap<String, Long> firstACMap = new HashMap<>();
 
-        for (ContestRecordVO contestRecord : contestRecordList) {
+        for (ContestRecordVO contestRecord : combinedRecords) {
+            boolean isVpRecord = contestRecord.getVpId() != null;
+            boolean isAfterContestJudge = !isVpRecord
+                    && contestRecord.getSubmitTime().getTime() >= contest.getEndTime().getTime();
+            String participantKey = isVpRecord ? ("vp_" + contestRecord.getVpId()) : contestRecord.getUid();
 
-            if (superAdminUidList.contains(contestRecord.getUid())) { // 超级管理员的提交不入排行榜
-                continue;
-            }
-
-            boolean isAfterContestJudge = contestRecord.getSubmitTime().getTime() >= contest.getEndTime().getTime();
-            boolean isBeforeContestJudge = contestRecord.getSubmitTime().getTime() < contest.getStartTime().getTime();
-
-            if (isBeforeContestJudge){
-                // 比赛开始前的提交记录不入排行榜，跳过
-                continue;
-            }
-
-            if ((!isContainsAfterContestJudge || isOpenSealRank) && isAfterContestJudge){
-                // 如果不包含比赛结束后的提交 或者 处于封榜状态，则跳过比赛后的提交
-                continue;
-            }
-
-            ACMContestRankVO ACMContestRankVo;
-            if (!uidMapIndex.containsKey(contestRecord.getUid())) { // 如果该用户信息没还记录
-
-                // 初始化参数
-                ACMContestRankVo = new ACMContestRankVO();
-                ACMContestRankVo.setRealname(contestRecord.getRealname())
+            ACMContestRankVO acmContestRankVo;
+            if (!participantMapIndex.containsKey(participantKey)) {
+                acmContestRankVo = new ACMContestRankVO();
+                acmContestRankVo.setRealname(contestRecord.getRealname())
                         .setAvatar(contestRecord.getAvatar())
                         .setSchool(contestRecord.getSchool())
                         .setGender(contestRecord.getGender())
                         .setUid(contestRecord.getUid())
                         .setUsername(contestRecord.getUsername())
                         .setNickname(contestRecord.getNickname())
+                        .setIsVp(isVpRecord)
                         .setAc(0)
                         .setTotalTime(0L)
                         .setTotal(0);
 
                 HashMap<String, HashMap<String, Object>> submissionInfo = new HashMap<>();
-                ACMContestRankVo.setSubmissionInfo(submissionInfo);
+                acmContestRankVo.setSubmissionInfo(submissionInfo);
 
-                result.add(ACMContestRankVo);
-                uidMapIndex.put(contestRecord.getUid(), index);
+                result.add(acmContestRankVo);
+                participantMapIndex.put(participantKey, index);
                 index++;
             } else {
-                ACMContestRankVo = result.get(uidMapIndex.get(contestRecord.getUid())); // 根据记录的index进行获取
+                acmContestRankVo = result.get(participantMapIndex.get(participantKey));
             }
 
-            HashMap<String, Object> problemSubmissionInfo = ACMContestRankVo.getSubmissionInfo().get(contestRecord.getDisplayId());
-
+            HashMap<String, Object> problemSubmissionInfo = acmContestRankVo.getSubmissionInfo().get(contestRecord.getDisplayId());
             if (problemSubmissionInfo == null) {
                 problemSubmissionInfo = new HashMap<>();
                 problemSubmissionInfo.put("errorNum", 0);
             }
 
-            ACMContestRankVo.setTotal(ACMContestRankVo.getTotal() + 1);
+            acmContestRankVo.setTotal(acmContestRankVo.getTotal() + 1);
 
-            // 如果是当前是开启封榜的时段和同时该提交是处于封榜时段 尝试次数+1
-            if (isOpenSealRank && isInSealTimeSubmission(minSealRankTime, maxSealRankTime, contestRecord.getTime())) {
-
+            if (Boolean.TRUE.equals(isOpenSealRank) && isInSealTimeSubmission(minSealRankTime, maxSealRankTime, contestRecord.getTime())) {
                 int tryNum = (int) problemSubmissionInfo.getOrDefault("tryNum", 0);
                 problemSubmissionInfo.put("tryNum", tryNum + 1);
-
             } else {
-
-                // 如果该题目已经AC过了，其它都不记录了
                 if ((Boolean) problemSubmissionInfo.getOrDefault("isAC", false)) {
                     continue;
                 }
 
-                // 记录已经按题目提交耗时time升序了
-
-                // 通过的话
                 if (contestRecord.getStatus().intValue() == Constants.Contest.RECORD_AC.getCode()) {
-                    // 总解决题目次数ac+1
-                    ACMContestRankVo.setAc(ACMContestRankVo.getAc() + 1);
+                    acmContestRankVo.setAc(acmContestRankVo.getAc() + 1);
 
-                    // 判断是不是first AC
                     boolean isFirstAC = false;
-                    Long time = firstACMap.getOrDefault(contestRecord.getDisplayId(), null);
-                    if (time == null) {
-                        isFirstAC = true;
-                        firstACMap.put(contestRecord.getDisplayId(), contestRecord.getTime());
-                    } else {
-                        // 相同提交时间也是first AC
-                        if (time.longValue() == contestRecord.getTime().longValue()) {
+                    // 赛后合并查看(includeAllValidVp)时，VP记录不占用正式赛一血；进行中VP时间轴回放则正常参与模拟一血
+                    boolean canCompeteFirstAc = activeRunningVp != null || (!isVpRecord && !isAfterContestJudge);
+                    if (canCompeteFirstAc) {
+                        Long time = firstACMap.getOrDefault(contestRecord.getDisplayId(), null);
+                        if (time == null) {
+                            isFirstAC = true;
+                            firstACMap.put(contestRecord.getDisplayId(), contestRecord.getTime());
+                        } else if (time.longValue() == contestRecord.getTime().longValue()) {
                             isFirstAC = true;
                         }
                     }
@@ -352,46 +454,24 @@ public class ContestCalculateRankManager {
                         problemSubmissionInfo.put("isAfterContest", true);
                     }
 
-                    // 同时计算总耗时，总耗时加上 该题目未AC前的错误次数*20*60+题目AC耗时
-                    ACMContestRankVo.setTotalTime(ACMContestRankVo.getTotalTime() + errorNumber * 20 * 60 + contestRecord.getTime());
-
-                    // 未通过同时需要记录罚时次数
+                    acmContestRankVo.setTotalTime(acmContestRankVo.getTotalTime() + errorNumber * 20 * 60 + contestRecord.getTime());
                 } else if (contestRecord.getStatus().intValue() == Constants.Contest.RECORD_NOT_AC_PENALTY.getCode()) {
-
                     int errorNumber = (int) problemSubmissionInfo.getOrDefault("errorNum", 0);
                     problemSubmissionInfo.put("errorNum", errorNumber + 1);
                 } else {
-
                     int errorNumber = (int) problemSubmissionInfo.getOrDefault("errorNum", 0);
                     problemSubmissionInfo.put("errorNum", errorNumber);
                 }
             }
-            ACMContestRankVo.getSubmissionInfo().put(contestRecord.getDisplayId(), problemSubmissionInfo);
+            acmContestRankVo.getSubmissionInfo().put(contestRecord.getDisplayId(), problemSubmissionInfo);
         }
 
-        List<ACMContestRankVO> orderResultList = result.stream().sorted(Comparator.comparing(ACMContestRankVO::getAc, Comparator.reverseOrder()) // 先以总ac数降序
-                .thenComparing(ACMContestRankVO::getTotalTime) //再以总耗时升序
-        ).collect(Collectors.toList());
-
-        return orderResultList;
+        return result.stream()
+                .sorted(Comparator.comparing(ACMContestRankVO::getAc, Comparator.reverseOrder())
+                        .thenComparing(ACMContestRankVO::getTotalTime))
+                .collect(Collectors.toList());
     }
 
-
-    /**
-     * @param isOpenSealRank  是否是查询封榜后的数据
-     * @param removeStar      是否需要移除打星队伍
-     * @param contest         比赛实体信息
-     * @param currentUserId   当前查看榜单的用户uuid,不为空则将该数据复制一份放置列表最前
-     * @param concernedList   关注的用户（uuid）列表
-     * @param externalCidList 榜单额外显示比赛列表
-     * @param useCache        是否对初始排序计算的结果进行缓存
-     * @param cacheTime       缓存的时间 单位秒
-     * @param isContainsAfterContestJudge   是否包含比赛结束后的提交
-     * @MethodName calcOIRank
-     * @Description TODO
-     * @Return
-     * @Since 2021/12/10
-     */
     public List<OIContestRankVO> calcOIRank(boolean isOpenSealRank,
                                             boolean removeStar,
                                             Contest contest,
@@ -401,53 +481,98 @@ public class ContestCalculateRankManager {
                                             boolean useCache,
                                             Long cacheTime,
                                             boolean isContainsAfterContestJudge) {
+        return calcOIRankInternal(isOpenSealRank,
+                removeStar,
+                contest,
+                currentUserId,
+                concernedList,
+                externalCidList,
+                useCache,
+                cacheTime,
+                isContainsAfterContestJudge,
+                null,
+                null,
+                false);
+    }
+
+    private List<OIContestRankVO> calcOIRankInternal(boolean isOpenSealRank,
+                                                     boolean removeStar,
+                                                     Contest contest,
+                                                     String currentUserId,
+                                                     List<String> concernedList,
+                                                     List<Integer> externalCidList,
+                                                     boolean useCache,
+                                                     Long cacheTime,
+                                                     boolean isContainsAfterContestJudge,
+                                                     ContestVp activeRunningVp,
+                                                     Date replayNow,
+                                                     boolean includeVp) {
+        boolean isVpReplay = activeRunningVp != null;
+        boolean isMergedVpView = !isVpReplay
+                && includeVp
+                && !isOpenSealRank
+                && Objects.equals(contest.getStatus(), Constants.Contest.STATUS_ENDED.getCode())
+                && !Boolean.FALSE.equals(contest.getAllowVp());
 
         List<OIContestRankVO> orderResultList;
-        if (useCache) {
-            String key = null;
-            if (isContainsAfterContestJudge){
+        if (isVpReplay) {
+            Date current = replayNow != null ? replayNow : new Date();
+            long elapsedSec = contestVpManager.getElapsedSeconds(contest, activeRunningVp, current);
+            long sealOffset = contestVpManager.getSealOffsetSeconds(contest);
+            boolean isVpSealed = sealOffset >= 0 && elapsedSec >= sealOffset;
+            long maxVisibleTime = isVpSealed ? (sealOffset - 1L) : elapsedSec;
+            orderResultList = getOIOrderRank(contest, externalCidList, false, false, activeRunningVp, maxVisibleTime, false);
+        } else if (isMergedVpView) {
+            orderResultList = getOIOrderRank(contest, externalCidList, false, isContainsAfterContestJudge, null, null, true);
+        } else if (useCache) {
+            String key;
+            if (isContainsAfterContestJudge) {
                 key = Constants.Contest.CONTEST_RANK_CAL_RESULT_CACHE.getName() + "_score_submission_v2_contains_after_" + contest.getOiRankScoreType() + "_" + contest.getOiRankScoreTime() + "_" + contest.getId();
-            }else{
+            } else {
                 key = Constants.Contest.CONTEST_RANK_CAL_RESULT_CACHE.getName() + "_score_submission_v2_" + contest.getOiRankScoreType() + "_" + contest.getOiRankScoreTime() + "_" + contest.getId();
             }
             orderResultList = (List<OIContestRankVO>) redisUtils.get(key);
             if (orderResultList == null) {
-                orderResultList = getOIOrderRank(contest, externalCidList, isOpenSealRank, isContainsAfterContestJudge);
+                orderResultList = getOIOrderRank(contest, externalCidList, isOpenSealRank, isContainsAfterContestJudge, null, null, false);
                 redisUtils.set(key, orderResultList, cacheTime);
             }
         } else {
-            orderResultList = getOIOrderRank(contest, externalCidList, isOpenSealRank, isContainsAfterContestJudge);
+            orderResultList = getOIOrderRank(contest, externalCidList, isOpenSealRank, isContainsAfterContestJudge, null, null, false);
         }
 
-        // 需要打星的用户名列表
         HashMap<String, Boolean> starAccountMap = starAccountToMap(contest.getStarAccount());
 
         Queue<ContestAwardConfigVO> awardConfigVoList = null;
         boolean isNeedSetAward = contest.getAwardType() != null && contest.getAwardType() > 0;
         if (removeStar) {
-            // 如果选择了移除打星队伍，同时该用户属于打星队伍，则将其移除
-            orderResultList.removeIf(acmContestRankVo -> starAccountMap.containsKey(acmContestRankVo.getUsername()));
+            orderResultList.removeIf(vo -> !Boolean.TRUE.equals(vo.getIsVp()) && starAccountMap.containsKey(vo.getUsername()));
             if (isNeedSetAward) {
-                awardConfigVoList = getContestAwardConfigList(contest.getAwardConfig(), contest.getAwardType(), orderResultList.size());
+                int officialCount = (int) orderResultList.stream().filter(e -> !Boolean.TRUE.equals(e.getIsVp())).count();
+                awardConfigVoList = getContestAwardConfigList(contest.getAwardConfig(), contest.getAwardType(), officialCount);
             }
         } else {
             if (isNeedSetAward) {
                 if (contest.getAwardType() == 1) {
-                    long count = orderResultList.stream().filter(e -> !starAccountMap.containsKey(e.getUsername())).count();
+                    long count = orderResultList.stream()
+                            .filter(e -> !Boolean.TRUE.equals(e.getIsVp()) && !starAccountMap.containsKey(e.getUsername()))
+                            .count();
                     awardConfigVoList = getContestAwardConfigList(contest.getAwardConfig(), contest.getAwardType(), (int) count);
                 } else {
-                    awardConfigVoList = getContestAwardConfigList(contest.getAwardConfig(), contest.getAwardType(), orderResultList.size());
+                    int officialCount = (int) orderResultList.stream().filter(e -> !Boolean.TRUE.equals(e.getIsVp())).count();
+                    awardConfigVoList = getContestAwardConfigList(contest.getAwardConfig(), contest.getAwardType(), officialCount);
                 }
             }
         }
 
-        // 记录当前用户排名数据和关注列表的用户排名数据
-        List<OIContestRankVO> topOIRankVoList = new ArrayList<>();
-        boolean needAddConcernedUser = false;
+        List<OIContestRankVO> currentUserTopList = new ArrayList<>();
+        List<OIContestRankVO> concernedTopList = new ArrayList<>();
+        Set<String> concernedSet = new HashSet<>();
         if (!CollectionUtils.isEmpty(concernedList)) {
-            needAddConcernedUser = true;
-            // 移除关注列表与当前用户重复
-            concernedList.remove(currentUserId);
+            for (String uid : concernedList) {
+                if (!Objects.equals(uid, currentUserId)) {
+                    concernedSet.add(uid);
+                }
+            }
         }
 
         int rankNum = 1;
@@ -456,15 +581,14 @@ public class ContestCalculateRankManager {
         int len = orderResultList.size();
         for (int i = 0; i < len; i++) {
             OIContestRankVO currentOIRankVo = orderResultList.get(i);
-            if (!removeStar && starAccountMap.containsKey(currentOIRankVo.getUsername())) {
-                // 打星队伍排名为-1
+            boolean isVpRow = Boolean.TRUE.equals(currentOIRankVo.getIsVp());
+            if (!isVpRow && !removeStar && starAccountMap.containsKey(currentOIRankVo.getUsername())) {
                 currentOIRankVo.setRank(-1);
                 currentOIRankVo.setIsWinAward(false);
             } else {
                 if (rankNum == 1) {
                     currentOIRankVo.setRank(rankNum);
                 } else {
-                    // 与排序使用相同的第二关键字判定并列名次。
                     if (lastOIRankVo.getTotalScore().equals(currentOIRankVo.getTotalScore())
                             && (Boolean.TRUE.equals(contest.getOiRankScoreTime())
                                 ? Objects.equals(lastOIRankVo.getScoreTime(), currentOIRankVo.getScoreTime())
@@ -475,7 +599,7 @@ public class ContestCalculateRankManager {
                     }
                 }
 
-                if (isNeedSetAward && currentOIRankVo.getTotalScore() > 0) {
+                if (!isVpRow && isNeedSetAward && currentOIRankVo.getTotalScore() > 0) {
                     if (configVo == null || configVo.getNum() == 0) {
                         if (!awardConfigVoList.isEmpty()) {
                             configVo = awardConfigVoList.poll();
@@ -503,19 +627,19 @@ public class ContestCalculateRankManager {
                 rankNum++;
             }
 
-            // 默认当前请求用户的排名显示在最顶行
-            if (!StringUtils.isEmpty(currentUserId) &&
-                    currentOIRankVo.getUid().equals(currentUserId)) {
-                topOIRankVoList.add(0, currentOIRankVo);
-            }
-
-            // 需要添加关注用户
-            if (needAddConcernedUser) {
-                if (concernedList.contains(currentOIRankVo.getUid())) {
-                    topOIRankVoList.add(currentOIRankVo);
+            if (!StringUtils.isEmpty(currentUserId) && currentOIRankVo.getUid().equals(currentUserId)) {
+                if (!isVpReplay || isVpRow) {
+                    currentUserTopList.add(currentOIRankVo);
                 }
             }
+            if (concernedSet.contains(currentOIRankVo.getUid())) {
+                concernedTopList.add(currentOIRankVo);
+            }
         }
+
+        List<OIContestRankVO> topOIRankVoList = new ArrayList<>(currentUserTopList.size() + concernedTopList.size() + orderResultList.size());
+        topOIRankVoList.addAll(currentUserTopList);
+        topOIRankVoList.addAll(concernedTopList);
         topOIRankVoList.addAll(orderResultList);
         return topOIRankVoList;
     }
@@ -523,50 +647,76 @@ public class ContestCalculateRankManager {
     private List<OIContestRankVO> getOIOrderRank(Contest contest,
                                                  List<Integer> externalCidList,
                                                  Boolean isOpenSealRank,
-                                                 Boolean isContainsAfterContestJudge) {
-
-        List<ContestRecordVO> oiContestRecord = contestRecordEntityService.getOIContestRecord(contest,
-                externalCidList, isOpenSealRank, isContainsAfterContestJudge);
+                                                 Boolean isContainsAfterContestJudge,
+                                                 ContestVp activeRunningVp,
+                                                 Long maxVisibleTime,
+                                                 boolean includeAllValidVp) {
+        List<ContestRecordVO> officialRecords;
+        if (activeRunningVp != null) {
+            officialRecords = contestRecordEntityService.getOIContestRecordUpToTime(contest, externalCidList, maxVisibleTime);
+        } else {
+            officialRecords = contestRecordEntityService.getOIContestRecord(contest,
+                    externalCidList, isOpenSealRank, isContainsAfterContestJudge);
+        }
 
         List<String> superAdminUidList = getSuperAdminUidList(contest.getGid());
+        List<ContestRecordVO> combinedRecords = new ArrayList<>(officialRecords.size());
+
+        for (ContestRecordVO record : officialRecords) {
+            if (record.getVpId() != null) {
+                continue;
+            }
+            if (superAdminUidList.contains(record.getUid())) {
+                continue;
+            }
+            boolean isAfterContestJudge = record.getSubmitTime().getTime() >= contest.getEndTime().getTime();
+            boolean isBeforeContestJudge = record.getSubmitTime().getTime() < contest.getStartTime().getTime();
+            if (isBeforeContestJudge) {
+                continue;
+            }
+            if (activeRunningVp != null) {
+                if (isAfterContestJudge) {
+                    continue;
+                }
+            } else if ((!isContainsAfterContestJudge || isOpenSealRank) && isAfterContestJudge) {
+                continue;
+            }
+            combinedRecords.add(record);
+        }
+
+        if (activeRunningVp != null) {
+            List<ContestRecordVO> vpRecords = contestRecordEntityService.getVpOIContestRecord(
+                    contest, activeRunningVp.getId(), maxVisibleTime);
+            if (!CollectionUtils.isEmpty(vpRecords)) {
+                combinedRecords.addAll(vpRecords);
+            }
+        } else if (includeAllValidVp) {
+            List<ContestRecordVO> vpRecords = contestRecordEntityService.getVpOIContestRecord(
+                    contest, null, contest.getDuration());
+            if (!CollectionUtils.isEmpty(vpRecords)) {
+                combinedRecords.addAll(vpRecords);
+            }
+        }
 
         List<OIContestRankVO> result = new ArrayList<>();
-
-        HashMap<String, Integer> uidMapIndex = new HashMap<>();
-
-        HashMap<String, HashMap<String, Integer>> uidMapTime = new HashMap<>();
-
-        HashMap<String, HashMap<String, Long>> uidMapScoreTime = new HashMap<>();
+        HashMap<String, Integer> participantMapIndex = new HashMap<>();
+        HashMap<String, String> indexKeyByVoRef = new HashMap<>();
+        HashMap<String, HashMap<String, Integer>> participantMapTime = new HashMap<>();
+        HashMap<String, HashMap<String, Long>> participantMapScoreTime = new HashMap<>();
 
         boolean isHighestRankScore = Constants.Contest.OI_RANK_HIGHEST_SCORE.getName().equals(contest.getOiRankScoreType());
-
         int index = 0;
 
-        for (ContestRecordVO contestRecord : oiContestRecord) {
+        for (ContestRecordVO contestRecord : combinedRecords) {
+            boolean isVpRecord = contestRecord.getVpId() != null;
+            String participantKey = isVpRecord ? ("vp_" + contestRecord.getVpId()) : contestRecord.getUid();
 
-            if (superAdminUidList.contains(contestRecord.getUid())) { // 超级管理员的提交不入排行榜
-                continue;
-            }
-
-            boolean isAfterContestJudge = contestRecord.getSubmitTime().getTime() >= contest.getEndTime().getTime();
-            boolean isBeforeContestJudge = contestRecord.getSubmitTime().getTime() < contest.getStartTime().getTime();
-
-            if (isBeforeContestJudge){
-                // 比赛开始前的提交记录不入排行榜，跳过
-                continue;
-            }
-
-            if ((!isContainsAfterContestJudge || isOpenSealRank) && isAfterContestJudge){
-                // 如果不包含比赛结束后的提交 或者 处于封榜状态，则跳过比赛后的提交
-                continue;
-            }
-
-            if (contestRecord.getStatus().equals(Constants.Contest.RECORD_AC.getCode())) { // AC
-                HashMap<String, Integer> pidMapTime = uidMapTime.get(contestRecord.getUid());
+            if (contestRecord.getStatus().equals(Constants.Contest.RECORD_AC.getCode())) {
+                HashMap<String, Integer> pidMapTime = participantMapTime.get(participantKey);
                 if (pidMapTime != null) {
                     Integer useTime = pidMapTime.get(contestRecord.getDisplayId());
                     if (useTime != null) {
-                        if (useTime > contestRecord.getUseTime()) {  // 如果时间消耗比原来的少
+                        if (contestRecord.getUseTime() != null && useTime > contestRecord.getUseTime()) {
                             pidMapTime.put(contestRecord.getDisplayId(), contestRecord.getUseTime());
                         }
                     } else {
@@ -575,13 +725,12 @@ public class ContestCalculateRankManager {
                 } else {
                     HashMap<String, Integer> tmp = new HashMap<>();
                     tmp.put(contestRecord.getDisplayId(), contestRecord.getUseTime());
-                    uidMapTime.put(contestRecord.getUid(), tmp);
+                    participantMapTime.put(participantKey, tmp);
                 }
             }
 
             OIContestRankVO oiContestRankVo;
-            if (!uidMapIndex.containsKey(contestRecord.getUid())) { // 如果该用户信息没还记录
-                // 初始化参数
+            if (!participantMapIndex.containsKey(participantKey)) {
                 oiContestRankVo = new OIContestRankVO();
                 oiContestRankVo.setRealname(contestRecord.getRealname())
                         .setUid(contestRecord.getUid())
@@ -590,20 +739,20 @@ public class ContestCalculateRankManager {
                         .setAvatar(contestRecord.getAvatar())
                         .setGender(contestRecord.getGender())
                         .setNickname(contestRecord.getNickname())
+                        .setIsVp(isVpRecord)
                         .setTotalScore(0);
-
 
                 HashMap<String, Integer> submissionInfo = new HashMap<>();
                 oiContestRankVo.setSubmissionInfo(submissionInfo);
 
                 result.add(oiContestRankVo);
-                uidMapIndex.put(contestRecord.getUid(), index);
+                participantMapIndex.put(participantKey, index);
+                indexKeyByVoRef.put(index + "", participantKey);
                 index++;
             } else {
-                oiContestRankVo = result.get(uidMapIndex.get(contestRecord.getUid())); // 根据记录的index进行获取
+                oiContestRankVo = result.get(participantMapIndex.get(participantKey));
             }
 
-            // 记录总分
             HashMap<String, Integer> submissionInfo = oiContestRankVo.getSubmissionInfo();
             Integer score = submissionInfo.get(contestRecord.getDisplayId());
             if (isHighestRankScore) {
@@ -611,16 +760,15 @@ public class ContestCalculateRankManager {
                 if (currentScore != null && (score == null || currentScore > score)) {
                     oiContestRankVo.setTotalScore(oiContestRankVo.getTotalScore() - (score == null ? 0 : score) + currentScore);
                     submissionInfo.put(contestRecord.getDisplayId(), currentScore);
-                    uidMapScoreTime.computeIfAbsent(contestRecord.getUid(), key -> new HashMap<>())
+                    participantMapScoreTime.computeIfAbsent(participantKey, key -> new HashMap<>())
                             .put(contestRecord.getDisplayId(), contestRecord.getFirstScoreTime());
-                } else if (currentScore != null && currentScore.equals(score)) {
-                    // 关联比赛可能返回同一展示题号的多个成绩；保留最高分首次达成的时间。
-                    uidMapScoreTime.get(contestRecord.getUid())
+                } else if (currentScore != null && currentScore.equals(score) && contestRecord.getFirstScoreTime() != null) {
+                    participantMapScoreTime.computeIfAbsent(participantKey, key -> new HashMap<>())
                             .merge(contestRecord.getDisplayId(), contestRecord.getFirstScoreTime(), Math::min);
                 }
             } else {
                 if (contestRecord.getScore() != null) {
-                    if (score != null) { // 为了避免同个提交时间的重复计算
+                    if (score != null) {
                         oiContestRankVo.setTotalScore(oiContestRankVo.getTotalScore() - score + contestRecord.getScore());
                     } else {
                         oiContestRankVo.setTotalScore(oiContestRankVo.getTotalScore() + contestRecord.getScore());
@@ -628,16 +776,16 @@ public class ContestCalculateRankManager {
                 }
                 submissionInfo.put(contestRecord.getDisplayId(), contestRecord.getScore());
                 if (contestRecord.getScore() != null) {
-                    uidMapScoreTime.computeIfAbsent(contestRecord.getUid(), key -> new HashMap<>())
+                    participantMapScoreTime.computeIfAbsent(participantKey, key -> new HashMap<>())
                             .put(contestRecord.getDisplayId(), contestRecord.getFirstScoreTime());
                 }
             }
-
         }
 
-
-        for (OIContestRankVO oiContestRankVo : result) {
-            HashMap<String, Integer> pidMapTime = uidMapTime.get(oiContestRankVo.getUid());
+        for (int i = 0; i < result.size(); i++) {
+            OIContestRankVO oiContestRankVo = result.get(i);
+            String participantKey = indexKeyByVoRef.get(i + "");
+            HashMap<String, Integer> pidMapTime = participantMapTime.get(participantKey);
             int sumTime = 0;
             if (pidMapTime != null) {
                 for (String key : pidMapTime.keySet()) {
@@ -645,9 +793,11 @@ public class ContestCalculateRankManager {
                     sumTime += time == null ? 0 : time;
                 }
             }
-            HashMap<String, Long> scoreTimes = uidMapScoreTime.get(oiContestRankVo.getUid());
+            HashMap<String, Long> scoreTimes = participantMapScoreTime.get(participantKey);
             long scoreTime = scoreTimes == null ? 0L : scoreTimes.entrySet().stream()
-                    .filter(entry -> oiContestRankVo.getSubmissionInfo().get(entry.getKey()) > 0)
+                    .filter(entry -> entry.getValue() != null
+                            && oiContestRankVo.getSubmissionInfo().get(entry.getKey()) != null
+                            && oiContestRankVo.getSubmissionInfo().get(entry.getKey()) > 0)
                     .mapToLong(Map.Entry::getValue).max().orElse(0L);
             oiContestRankVo.setScoreTime(scoreTime);
             oiContestRankVo.setScoreTimeInfo(scoreTimes);
@@ -659,21 +809,15 @@ public class ContestCalculateRankManager {
         comparator = Boolean.TRUE.equals(contest.getOiRankScoreTime())
                 ? comparator.thenComparing(OIContestRankVO::getScoreTime)
                 : comparator.thenComparing(OIContestRankVO::getTotalTime);
-        List<OIContestRankVO> orderResultList = result.stream().sorted(comparator).collect(Collectors.toList());
-        return orderResultList;
+        return result.stream().sorted(comparator).collect(Collectors.toList());
     }
 
-
     public List<String> getSuperAdminUidList(Long gid) {
-
         List<String> superAdminUidList = userInfoEntityService.getSuperAdminUidList();
-
         if (gid != null) {
             QueryWrapper<GroupMember> groupMemberQueryWrapper = new QueryWrapper<>();
             groupMemberQueryWrapper.eq("gid", gid).eq("auth", 5);
-
             List<GroupMember> groupRootList = groupMemberEntityService.list(groupMemberQueryWrapper);
-
             for (GroupMember groupMember : groupRootList) {
                 superAdminUidList.add(groupMember.getUid());
             }
@@ -682,6 +826,9 @@ public class ContestCalculateRankManager {
     }
 
     private boolean isInSealTimeSubmission(Long minSealRankTime, Long maxSealRankTime, Long time) {
+        if (minSealRankTime == null || maxSealRankTime == null || time == null) {
+            return false;
+        }
         return time >= minSealRankTime && time < maxSealRankTime;
     }
 
@@ -692,9 +839,11 @@ public class ContestCalculateRankManager {
         JSONObject jsonObject = JSONUtil.parseObj(starAccountStr);
         List<String> list = jsonObject.get("star_account", List.class);
         HashMap<String, Boolean> res = new HashMap<>();
-        for (String str : list) {
-            if (!StringUtils.isEmpty(str)) {
-                res.put(str, true);
+        if (list != null) {
+            for (String str : list) {
+                if (!StringUtils.isEmpty(str)) {
+                    res.put(str, true);
+                }
             }
         }
         return res;
@@ -708,9 +857,11 @@ public class ContestCalculateRankManager {
         List<JSONObject> list = jsonObject.get("config", List.class);
 
         Queue<ContestAwardConfigVO> queue = new LinkedList<>();
+        if (list == null) {
+            return queue;
+        }
 
         if (awardType == 1) {
-            // 占比转换成具体人数
             for (JSONObject object : list) {
                 ContestAwardConfigVO configVo = JSONUtil.toBean(object, ContestAwardConfigVO.class);
                 if (configVo.getNum() != null && configVo.getNum() > 0) {

@@ -21,6 +21,7 @@ export default {
         concernedList:this.concernedList,
         keyword: this.keyword == null? null: this.keyword.trim(),
         containsEnd: this.isContainsAfterContestJudge,
+        includeVp: this.includeVp,
       }
       api.getContestRank(data).then(res => {
         if (this.showChart && !refresh) {
@@ -65,7 +66,7 @@ export default {
     }
   },
   computed: {
-    ...mapGetters(['isContestAdmin','userInfo', "isContainsAfterContestJudge"]),
+    ...mapGetters(['isContestAdmin','userInfo', 'isContainsAfterContestJudge', 'isVpRunning', 'isContestVpAllowed']),
     ...mapState({
       'contest': state => state.contest.contest,
       'contestProblems': state => state.contest.contestProblems
@@ -110,8 +111,32 @@ export default {
         this.$store.commit('changeConcernedList', {value: value})
       }
     },
+    includeVp: {
+      get () {
+        return this.$store.state.contest.includeVp
+      },
+      set (value) {
+        this.$store.commit('changeIncludeVp', {value: value})
+      }
+    },
     refreshDisabled () {
-      return this.contest.status == CONTEST_STATUS.ENDED
+      return this.contest.status == CONTEST_STATUS.ENDED && !this.isVpRunning
+    },
+    pinnedTopOffset () {
+      return function (rankData) {
+        let offset = this.concernedList.length || 0;
+        if (rankData.length > 0 && rankData[0].uid == this.userInfo.uid) {
+          offset++;
+          if (
+            rankData.length >= 4 &&
+            rankData[1].uid == this.userInfo.uid &&
+            Boolean(rankData[0].isVp) !== Boolean(rankData[1].isVp)
+          ) {
+            offset++;
+          }
+        }
+        return offset;
+      };
     }
   },
   beforeDestroy () {

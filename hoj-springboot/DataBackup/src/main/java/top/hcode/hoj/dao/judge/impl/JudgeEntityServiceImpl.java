@@ -105,11 +105,30 @@ public class JudgeEntityServiceImpl extends ServiceImpl<JudgeMapper, Judge> impl
                                               Date sealRankTime,
                                               String sealTimeUid,
                                               Boolean completeProblemID) {
-        //新建分页
+        return getContestJudgeList(limit, currentPage, displayId, cid, status, username, uid,
+                beforeContestSubmit, rule, startTime, sealRankTime, sealTimeUid, completeProblemID, null, null);
+    }
+
+    @Override
+    public IPage<JudgeVO> getContestJudgeList(Integer limit,
+                                              Integer currentPage,
+                                              String displayId,
+                                              Long cid,
+                                              Integer status,
+                                              String username,
+                                              String uid,
+                                              Boolean beforeContestSubmit,
+                                              String rule,
+                                              Date startTime,
+                                              Date sealRankTime,
+                                              String sealTimeUid,
+                                              Boolean completeProblemID,
+                                              Date vpStartTime,
+                                              Date vpEndTime) {
         Page<JudgeVO> page = new Page<>(currentPage, limit);
 
         return judgeMapper.getContestJudgeList(page, displayId, cid, status, username, uid, beforeContestSubmit,
-                rule, startTime, sealRankTime, sealTimeUid, completeProblemID);
+                rule, startTime, sealRankTime, sealTimeUid, completeProblemID, vpStartTime, vpEndTime);
     }
 
 

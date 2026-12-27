@@ -61,6 +61,9 @@ public class OIContestRankVO {
     @ApiModelProperty(value = "首次达到最高总分距比赛开始的秒数")
     private Long scoreTime;
 
+    @ApiModelProperty(value = "是否为虚拟参赛(VP)记录")
+    private Boolean isVp;
+
     @ApiModelProperty(value = "OI的题对应提交得分")
     private HashMap<String, Integer> submissionInfo;
 

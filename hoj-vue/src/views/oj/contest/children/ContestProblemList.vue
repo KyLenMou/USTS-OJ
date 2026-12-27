@@ -238,11 +238,15 @@ export default {
       'isAuthenticated',
       'contestRuleType',
       'ContestRealTimePermission',
-      'isContainsAfterContestJudge'
+      'isContainsAfterContestJudge',
+      'isVpRunning'
     ]),
   },
   watch:{
     isContainsAfterContestJudge(){
+      this.getContestProblems();
+    },
+    isVpRunning(){
       this.getContestProblems();
     }
   }
