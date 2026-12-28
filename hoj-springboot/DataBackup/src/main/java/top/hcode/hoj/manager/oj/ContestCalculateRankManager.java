@@ -255,7 +255,7 @@ public class ContestCalculateRankManager {
 
         int rankNum = 1;
         int len = orderResultList.size();
-        ACMContestRankVO lastACMRankVo = null;
+        ACMContestRankVO lastOfficialRankVo = null;
         ContestAwardConfigVO configVo = null;
         for (int i = 0; i < len; i++) {
             ACMContestRankVO currentACMRankVo = orderResultList.get(i);
@@ -264,15 +264,13 @@ public class ContestCalculateRankManager {
                 currentACMRankVo.setRank(-1);
                 currentACMRankVo.setIsWinAward(false);
             } else {
-                if (rankNum == 1) {
+                if (lastOfficialRankVo == null) {
                     currentACMRankVo.setRank(rankNum);
+                } else if (Objects.equals(lastOfficialRankVo.getAc(), currentACMRankVo.getAc())
+                        && lastOfficialRankVo.getTotalTime().equals(currentACMRankVo.getTotalTime())) {
+                    currentACMRankVo.setRank(lastOfficialRankVo.getRank());
                 } else {
-                    if (Objects.equals(lastACMRankVo.getAc(), currentACMRankVo.getAc())
-                            && lastACMRankVo.getTotalTime().equals(currentACMRankVo.getTotalTime())) {
-                        currentACMRankVo.setRank(lastACMRankVo.getRank());
-                    } else {
-                        currentACMRankVo.setRank(rankNum);
-                    }
+                    currentACMRankVo.setRank(rankNum);
                 }
 
                 if (!isVpRow && isNeedSetAward && currentACMRankVo.getAc() > 0) {
@@ -299,8 +297,11 @@ public class ContestCalculateRankManager {
                     currentACMRankVo.setIsWinAward(false);
                 }
 
-                lastACMRankVo = currentACMRankVo;
-                rankNum++;
+                // VP 行仅展示对应的虚拟参考名次，不递增正式名次计数，避免挤占正式选手名次
+                if (!isVpRow) {
+                    lastOfficialRankVo = currentACMRankVo;
+                    rankNum++;
+                }
             }
 
             if (!StringUtils.isEmpty(currentUserId) && currentACMRankVo.getUid().equals(currentUserId)) {
@@ -358,6 +359,7 @@ public class ContestCalculateRankManager {
             combinedRecords.add(record);
         }
 
+        // VP 记录有意不过滤超管与比赛创建者，允许管理员/出题人赛后体验 VP 且不影响正式榜名次、一血与奖项
         if (activeRunningVp != null) {
             List<ContestRecordVO> vpRecords = contestRecordEntityService.getVpACMContestRecord(
                     contest.getId(), activeRunningVp.getId(), replayElapsedSec);
@@ -576,7 +578,7 @@ public class ContestCalculateRankManager {
         }
 
         int rankNum = 1;
-        OIContestRankVO lastOIRankVo = null;
+        OIContestRankVO lastOfficialRankVo = null;
         ContestAwardConfigVO configVo = null;
         int len = orderResultList.size();
         for (int i = 0; i < len; i++) {
@@ -586,17 +588,15 @@ public class ContestCalculateRankManager {
                 currentOIRankVo.setRank(-1);
                 currentOIRankVo.setIsWinAward(false);
             } else {
-                if (rankNum == 1) {
+                if (lastOfficialRankVo == null) {
                     currentOIRankVo.setRank(rankNum);
+                } else if (lastOfficialRankVo.getTotalScore().equals(currentOIRankVo.getTotalScore())
+                        && (Boolean.TRUE.equals(contest.getOiRankScoreTime())
+                            ? Objects.equals(lastOfficialRankVo.getScoreTime(), currentOIRankVo.getScoreTime())
+                            : lastOfficialRankVo.getTotalTime().equals(currentOIRankVo.getTotalTime()))) {
+                    currentOIRankVo.setRank(lastOfficialRankVo.getRank());
                 } else {
-                    if (lastOIRankVo.getTotalScore().equals(currentOIRankVo.getTotalScore())
-                            && (Boolean.TRUE.equals(contest.getOiRankScoreTime())
-                                ? Objects.equals(lastOIRankVo.getScoreTime(), currentOIRankVo.getScoreTime())
-                                : lastOIRankVo.getTotalTime().equals(currentOIRankVo.getTotalTime()))) {
-                        currentOIRankVo.setRank(lastOIRankVo.getRank());
-                    } else {
-                        currentOIRankVo.setRank(rankNum);
-                    }
+                    currentOIRankVo.setRank(rankNum);
                 }
 
                 if (!isVpRow && isNeedSetAward && currentOIRankVo.getTotalScore() > 0) {
@@ -623,8 +623,11 @@ public class ContestCalculateRankManager {
                     currentOIRankVo.setIsWinAward(false);
                 }
 
-                lastOIRankVo = currentOIRankVo;
-                rankNum++;
+                // VP 行仅展示对应的虚拟参考名次，不递增正式名次计数，避免挤占正式选手名次
+                if (!isVpRow) {
+                    lastOfficialRankVo = currentOIRankVo;
+                    rankNum++;
+                }
             }
 
             if (!StringUtils.isEmpty(currentUserId) && currentOIRankVo.getUid().equals(currentUserId)) {
@@ -684,6 +687,7 @@ public class ContestCalculateRankManager {
             combinedRecords.add(record);
         }
 
+        // VP 记录有意不过滤超管与比赛创建者，允许管理员/出题人赛后体验 VP 且不影响正式榜名次与奖项
         if (activeRunningVp != null) {
             List<ContestRecordVO> vpRecords = contestRecordEntityService.getVpOIContestRecord(
                     contest, activeRunningVp.getId(), maxVisibleTime);

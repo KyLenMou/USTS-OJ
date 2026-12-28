@@ -7,6 +7,8 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.apache.shiro.SecurityUtils;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 import top.hcode.hoj.common.exception.StatusFailException;
 import top.hcode.hoj.common.exception.StatusForbiddenException;
@@ -18,6 +20,7 @@ import top.hcode.hoj.pojo.entity.contest.ContestVp;
 import top.hcode.hoj.pojo.vo.ContestVpVO;
 import top.hcode.hoj.shiro.AccountProfile;
 import top.hcode.hoj.utils.Constants;
+import top.hcode.hoj.utils.RedisUtils;
 import top.hcode.hoj.validator.ContestValidator;
 import top.hcode.hoj.validator.GroupValidator;
 
@@ -35,6 +38,10 @@ public class ContestVpManager {
 
     private static final long MAX_SCHEDULE_AHEAD_MS = 30L * 24 * 3600 * 1000L;
 
+    private static final String START_VP_LOCK_PREFIX = "contest_vp_lock:";
+
+    private static final long START_VP_LOCK_TTL_SECONDS = 10L;
+
     @Resource
     private ContestEntityService contestEntityService;
 
@@ -46,6 +53,9 @@ public class ContestVpManager {
 
     @Resource
     private GroupValidator groupValidator;
+
+    @Resource
+    private RedisUtils redisUtils;
 
     public boolean isContestVpEnabled(Contest contest) {
         return contest != null
@@ -220,41 +230,71 @@ public class ContestVpManager {
             }
         }
 
-        Date now = new Date();
-        if (getRunningVp(contest, userRolesVo.getUid(), now) != null) {
-            throw new StatusFailException("您当前已有正在进行的虚拟参赛，请先完成或提前结束后再重新开启！");
-        }
-
-        Date startTime = contestVpDto.getStartTime();
-        if (startTime == null || startTime.getTime() <= now.getTime() + IMMEDIATE_START_GRACE_MS) {
-            if (startTime != null && startTime.getTime() < now.getTime() - PAST_TOLERANCE_MS) {
-                throw new StatusFailException("预约开始时间不能早于当前时间！");
+        String lockKey = START_VP_LOCK_PREFIX + contest.getId() + ":" + userRolesVo.getUid();
+        boolean releaseInFinally = false;
+        if (redisUtils != null) {
+            long count = redisUtils.incr(lockKey, 1);
+            if (count > 1) {
+                Long ttl = redisUtils.getExpire(lockKey);
+                if (ttl == null || ttl < 0) {
+                    redisUtils.expire(lockKey, START_VP_LOCK_TTL_SECONDS);
+                }
+                throw new StatusFailException("操作过于频繁，请稍后再试！");
             }
-            startTime = now;
-        } else if (startTime.getTime() > now.getTime() + MAX_SCHEDULE_AHEAD_MS) {
-            throw new StatusFailException("预约开始时间不能超过 30 天！");
+            redisUtils.expire(lockKey, START_VP_LOCK_TTL_SECONDS);
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        redisUtils.del(lockKey);
+                    }
+                });
+            } else {
+                releaseInFinally = true;
+            }
         }
 
-        Date endTime = new Date(startTime.getTime() + contest.getDuration() * 1000L);
+        try {
+            Date now = new Date();
+            if (getRunningVp(contest, userRolesVo.getUid(), now) != null) {
+                throw new StatusFailException("您当前已有正在进行的虚拟参赛，请先完成或提前结束后再重新开启！");
+            }
 
-        UpdateWrapper<ContestVp> archiveWrapper = new UpdateWrapper<>();
-        archiveWrapper.eq("cid", contest.getId())
-                .eq("uid", userRolesVo.getUid())
-                .in("status", Arrays.asList(ContestVp.STATUS_NORMAL, ContestVp.STATUS_EARLY_ENDED))
-                .set("status", ContestVp.STATUS_ARCHIVED);
-        contestVpEntityService.update(archiveWrapper);
+            Date startTime = contestVpDto.getStartTime();
+            if (startTime == null || startTime.getTime() <= now.getTime() + IMMEDIATE_START_GRACE_MS) {
+                if (startTime != null && startTime.getTime() < now.getTime() - PAST_TOLERANCE_MS) {
+                    throw new StatusFailException("预约开始时间不能早于当前时间！");
+                }
+                startTime = now;
+            } else if (startTime.getTime() > now.getTime() + MAX_SCHEDULE_AHEAD_MS) {
+                throw new StatusFailException("预约开始时间不能超过 30 天！");
+            }
 
-        ContestVp contestVp = new ContestVp()
-                .setCid(contest.getId())
-                .setUid(userRolesVo.getUid())
-                .setStartTime(startTime)
-                .setEndTime(endTime)
-                .setStatus(ContestVp.STATUS_NORMAL);
-        boolean saved = contestVpEntityService.save(contestVp);
-        if (!saved) {
-            throw new StatusFailException("开启虚拟参赛失败，请稍后再试！");
+            Date endTime = new Date(startTime.getTime() + contest.getDuration() * 1000L);
+
+            UpdateWrapper<ContestVp> archiveWrapper = new UpdateWrapper<>();
+            archiveWrapper.eq("cid", contest.getId())
+                    .eq("uid", userRolesVo.getUid())
+                    .in("status", Arrays.asList(ContestVp.STATUS_NORMAL, ContestVp.STATUS_EARLY_ENDED))
+                    .set("status", ContestVp.STATUS_ARCHIVED);
+            contestVpEntityService.update(archiveWrapper);
+
+            ContestVp contestVp = new ContestVp()
+                    .setCid(contest.getId())
+                    .setUid(userRolesVo.getUid())
+                    .setStartTime(startTime)
+                    .setEndTime(endTime)
+                    .setStatus(ContestVp.STATUS_NORMAL);
+            boolean saved = contestVpEntityService.save(contestVp);
+            if (!saved) {
+                throw new StatusFailException("开启虚拟参赛失败，请稍后再试！");
+            }
+            return toContestVpVO(contest, contestVp, now);
+        } finally {
+            if (releaseInFinally) {
+                redisUtils.del(lockKey);
+            }
         }
-        return toContestVpVO(contest, contestVp, now);
     }
 
     @Transactional(rollbackFor = Exception.class)

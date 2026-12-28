@@ -168,7 +168,11 @@ public class ProblemManager {
                 throw new StatusNotFoundException("错误：该比赛不存在！");
             }
             isACMContest = contest.getType().intValue() == Constants.Contest.TYPE_ACM.getCode();
-            runningVp = contestVpManager != null ? contestVpManager.getRunningVp(contest, userRolesVo.getUid(), now) : null;
+            if (contestVpManager != null && contestVpManager.getScheduledVp(contest, userRolesVo.getUid(), now) != null) {
+                judges = Collections.emptyList();
+            } else {
+                runningVp = contestVpManager != null ? contestVpManager.getRunningVp(contest, userRolesVo.getUid(), now) : null;
+            }
             isContainsContestEndJudge = Objects.equals(contest.getAllowEndSubmit(), true)
                     && Objects.equals(pidListDto.getContainsEnd(), true);
             contestEndTime = contest.getEndTime().getTime();

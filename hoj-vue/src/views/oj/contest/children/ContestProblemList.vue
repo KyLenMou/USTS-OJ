@@ -24,14 +24,14 @@
             <el-tooltip
               :content="JUDGE_STATUS[row.myStatus]['name']"
               placement="top"
-              v-else-if="row.myStatus == -5"
+              v-else-if="row.myStatus == -5 && JUDGE_STATUS[row.myStatus]"
             >
               <i class="fa fa-question" :style="getIconColor(row.myStatus)"></i>
             </el-tooltip>
             <el-tooltip
               :content="JUDGE_STATUS[row.myStatus]['name']"
               placement="top"
-              v-else
+              v-else-if="row.myStatus != null && JUDGE_STATUS[row.myStatus]"
             >
               <i
                 class="el-icon-minus"
@@ -51,7 +51,7 @@
         v-if="isAuthenticated && contestRuleType == RULE_TYPE.ACM"
       >
         <template v-slot="{ row }">
-          <template v-if="isGetStatusOk">
+          <template v-if="isGetStatusOk && row.myStatus != null && JUDGE_STATUS[row.myStatus]">
             <el-tooltip
               :content="JUDGE_STATUS[row.myStatus]['name']"
               placement="top"
@@ -168,6 +168,7 @@ export default {
   },
   methods: {
     getContestProblems() {
+      this.isGetStatusOk = false;
       this.$store.dispatch('getContestProblems').then((res) => {
         if (this.isAuthenticated) {
           let isContestProblemList = true;
@@ -177,7 +178,6 @@ export default {
             for (let index = 0; index < this.problems.length; index++) {
               pidList.push(this.problems[index].pid);
             }
-            this.isGetStatusOk = false;
             api
               .getUserProblemStatus(
                 pidList,
@@ -189,10 +189,11 @@ export default {
               .then((res) => {
                 let result = res.data.data;
                 for (let index = 0; index < this.problems.length; index++) {
-                  this.problems[index]['myStatus'] =
-                    result[this.problems[index].pid]['status'];
-                  this.problems[index]['score'] =
-                    result[this.problems[index].pid]['score'];
+                  let itemStatus = result && result[this.problems[index].pid];
+                  if (itemStatus) {
+                    this.problems[index]['myStatus'] = itemStatus['status'];
+                    this.problems[index]['score'] = itemStatus['score'];
+                  }
                 }
                 this.isGetStatusOk = true;
               });

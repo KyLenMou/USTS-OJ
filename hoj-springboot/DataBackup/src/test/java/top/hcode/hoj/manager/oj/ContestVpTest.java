@@ -1,13 +1,17 @@
 package top.hcode.hoj.manager.oj;
 
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.apache.shiro.subject.Subject;
 import org.apache.shiro.util.ThreadContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
+import top.hcode.hoj.common.exception.StatusAccessDeniedException;
 import top.hcode.hoj.common.exception.StatusFailException;
 import top.hcode.hoj.common.exception.StatusForbiddenException;
 import top.hcode.hoj.dao.contest.ContestEntityService;
@@ -25,6 +29,7 @@ import top.hcode.hoj.dao.problem.TagEntityService;
 import top.hcode.hoj.dao.user.UserInfoEntityService;
 import top.hcode.hoj.pojo.dto.ContestVpDTO;
 import top.hcode.hoj.pojo.dto.PidListDTO;
+import top.hcode.hoj.pojo.dto.SubmitIdListDTO;
 import top.hcode.hoj.pojo.entity.contest.Contest;
 import top.hcode.hoj.pojo.entity.contest.ContestProblem;
 import top.hcode.hoj.pojo.entity.contest.ContestRecord;
@@ -34,16 +39,20 @@ import top.hcode.hoj.pojo.entity.problem.Problem;
 import top.hcode.hoj.pojo.vo.ACMContestRankVO;
 import top.hcode.hoj.pojo.vo.ContestRecordVO;
 import top.hcode.hoj.pojo.vo.ContestVpVO;
+import top.hcode.hoj.pojo.vo.JudgeVO;
+import top.hcode.hoj.pojo.vo.OIContestRankVO;
 import top.hcode.hoj.pojo.vo.ProblemCountVO;
 import top.hcode.hoj.pojo.vo.ProblemInfoVO;
 import top.hcode.hoj.pojo.vo.SubmissionInfoVO;
 import top.hcode.hoj.shiro.AccountProfile;
 import top.hcode.hoj.utils.Constants;
+import top.hcode.hoj.utils.RedisUtils;
 import top.hcode.hoj.validator.AccessValidator;
 import top.hcode.hoj.validator.ContestValidator;
 import top.hcode.hoj.validator.GroupValidator;
 
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -347,13 +356,14 @@ class ContestVpTest {
 
         assertEquals("bob", rank2Bob.getUsername());
         assertEquals(Boolean.FALSE, rank2Bob.getIsVp());
-        assertEquals(2, rank2Bob.getRank());
+        assertEquals(1, rank2Bob.getRank(), "VP 行不得挤占正式选手名次，bob 仍应保持正式第 1");
         assertEquals(Boolean.TRUE, rank2Bob.getIsWinAward(), "正式赛第一名仍应获得唯一的金牌");
         assertEquals("金牌", rank2Bob.getAwardName());
         assertEquals(Boolean.TRUE, rank2Bob.getSubmissionInfo().get("A").get("isFirstAC"));
 
         assertEquals("alice", rank3AliceOfficial.getUsername());
         assertEquals(Boolean.FALSE, rank3AliceOfficial.getIsVp());
+        assertEquals(2, rank3AliceOfficial.getRank(), "alice 正式记录应保持正式第 2");
         assertEquals(1, rank3AliceOfficial.getAc(), "曾参赛用户的正式赛记录与 VP 记录必须独立并存");
     }
 
@@ -491,6 +501,158 @@ class ContestVpTest {
         assertNull(problemDetails.getProblem().getAuthor());
         assertNull(problemDetails.getProblem().getDifficulty());
         assertTrue(problemDetails.getTags().isEmpty());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void oiVpSealPassesVpSealStartTimeAndBlocksFutureOrScheduledAntiSpoilerLeaks() throws Exception {
+        long nowMs = System.currentTimeMillis();
+        long vpStartMs = nowMs - 15000_000L;
+        endedAcmContest.setType(Constants.Contest.TYPE_OI.getCode());
+
+        ContestVp runningOiVp = new ContestVp()
+                .setId(601L).setCid(10L).setUid("u-alice")
+                .setStartTime(new Date(vpStartMs))
+                .setEndTime(new Date(vpStartMs + 18000_000L))
+                .setStatus(ContestVp.STATUS_NORMAL);
+        when(vpService.getOne(any(), eq(false))).thenReturn(runningOiVp);
+
+        // 1. OI 模拟封榜期间按状态筛选提交列表时，必须将 vpSealStartTime 透传至 SQL 层，防止通过状态筛选反推结果
+        when(judgeService.getContestJudgeList(any(), any(), any(), eq(10L), eq(0), any(), any(),
+                eq(false), any(), any(), any(), eq("u-alice"), eq(false),
+                eq(runningOiVp.getStartTime()), eq(runningOiVp.getEndTime()), any(Date.class)))
+                .thenReturn(new Page<JudgeVO>());
+
+        contestManager.getContestSubmissionList(30, 1, true, null, 0, null, 10L, false, false, false);
+        ArgumentCaptor<Date> sealStartCaptor = ArgumentCaptor.forClass(Date.class);
+        verify(judgeService).getContestJudgeList(eq(30), eq(1), isNull(), eq(10L), eq(0), isNull(), eq("u-alice"),
+                eq(false), eq("OI"), any(), any(), eq("u-alice"), eq(false),
+                eq(runningOiVp.getStartTime()), eq(runningOiVp.getEndTime()), sealStartCaptor.capture());
+        assertEquals(new Date(vpStartMs + 14400_000L), sealStartCaptor.getValue());
+
+        // 2. 进行中 VP 查看他人提交详情：仅允许 [startTime, officialCutoff) 范围内，拒绝未来时刻与赛后提交
+        Judge bobVisible = new Judge()
+                .setSubmitId(101L).setCid(10L).setPid(1001L).setUid("u-bob")
+                .setStatus(0).setCode("secret").setTime(50).setMemory(1024).setLength(120)
+                .setSubmitTime(new Date(endedAcmContest.getStartTime().getTime() + 1000_000L));
+        Judge bobFutureFrozen = new Judge()
+                .setSubmitId(102L).setCid(10L).setPid(1001L).setUid("u-bob")
+                .setStatus(0).setSubmitTime(new Date(endedAcmContest.getStartTime().getTime() + 15000_000L));
+        Judge bobPostContest = new Judge()
+                .setSubmitId(103L).setCid(10L).setPid(1001L).setUid("u-bob")
+                .setStatus(0).setSubmitTime(new Date(endedAcmContest.getEndTime().getTime() + 60_000L));
+        when(judgeService.getById(101L)).thenReturn(bobVisible);
+        when(judgeService.getById(102L)).thenReturn(bobFutureFrozen);
+        when(judgeService.getById(103L)).thenReturn(bobPostContest);
+
+        when(problemService.getById(1001L))
+                .thenReturn(new Problem().setId(1001L).setOpenCaseResult(true).setCodeShare(false));
+
+        SubmissionInfoVO visibleInfo = judgeManager.getSubmission(101L);
+        assertNull(visibleInfo.getSubmission().getCode());
+        assertNull(visibleInfo.getSubmission().getTime());
+        assertThrows(StatusAccessDeniedException.class, () -> judgeManager.getSubmission(102L),
+                "虚拟参赛进行中不得通过 submitId 偷看未到达时刻的他人提交");
+        assertThrows(StatusAccessDeniedException.class, () -> judgeManager.getSubmission(103L),
+                "虚拟参赛进行中不得通过 submitId 偷看赛后提交");
+
+        // 3. 预约待开赛 (scheduledVp) 拦截 getSubmission / checkContestJudgeResult / getALLCaseResult / getUserProblemStatus
+        ContestVp scheduledVp = new ContestVp()
+                .setId(602L).setCid(10L).setUid("u-alice")
+                .setStartTime(new Date(nowMs + 600_000L))
+                .setEndTime(new Date(nowMs + 18600_000L))
+                .setStatus(ContestVp.STATUS_NORMAL);
+        when(vpService.getOne(any(), eq(false))).thenReturn(scheduledVp);
+
+        assertThrows(StatusAccessDeniedException.class, () -> judgeManager.getSubmission(101L));
+        assertThrows(StatusForbiddenException.class, () -> judgeManager.getALLCaseResult(101L));
+
+        SubmitIdListDTO checkDto = new SubmitIdListDTO();
+        checkDto.setCid(10L);
+        checkDto.setSubmitIds(Collections.singletonList(101L));
+        assertTrue(judgeManager.checkContestJudgeResult(checkDto).isEmpty());
+
+        Judge historicalAc = new Judge()
+                .setPid(1001L).setCid(10L).setUid("u-alice")
+                .setStatus(Constants.Judge.STATUS_ACCEPTED.getStatus()).setScore(100)
+                .setSubmitTime(new Date(endedAcmContest.getStartTime().getTime() + 500_000L));
+        when(judgeService.list(any())).thenReturn(Collections.singletonList(historicalAc));
+        PidListDTO pidDto = new PidListDTO()
+                .setCid(10L).setIsContestProblemList(true).setPidList(Collections.singletonList(1001L));
+        HashMap<Long, Object> scheduledStatus = problemManager.getUserProblemStatus(pidDto);
+        Map<String, Object> s1001 = (Map<String, Object>) scheduledStatus.get(1001L);
+        assertEquals(Constants.Judge.STATUS_NOT_SUBMITTED.getStatus(), s1001.get("status"),
+                "预约待开赛期间不得泄露历史做题状态");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void startContestVpEnforcesRedisMutexLockAndOiMergedRankPreservesOfficialRanks() throws Exception {
+        // 1. 并发互斥锁验证：incr > 1 时直接拒绝，incr == 1 时正常创建并在结束后释放锁
+        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
+        ValueOperations<String, Object> valueOps = mock(ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        RedisUtils redisUtils = new RedisUtils();
+        redisUtils.setRedisTemplate(redisTemplate);
+        ReflectionTestUtils.setField(vpManager, "redisUtils", redisUtils);
+
+        ContestVpDTO dto = new ContestVpDTO();
+        dto.setCid(10L);
+        String expectedLockKey = "contest_vp_lock:10:u-alice";
+
+        when(valueOps.increment(expectedLockKey, 1L)).thenReturn(2L);
+        when(redisTemplate.getExpire(expectedLockKey, TimeUnit.SECONDS)).thenReturn(-1L);
+        assertThrows(StatusFailException.class, () -> vpManager.startContestVp(dto));
+        verify(vpService, never()).save(any());
+        verify(redisTemplate).expire(expectedLockKey, 10L, TimeUnit.SECONDS);
+
+        when(valueOps.increment(expectedLockKey, 1L)).thenReturn(1L);
+        when(vpService.getOne(any(), eq(false))).thenReturn(null);
+        when(vpService.save(any(ContestVp.class))).thenAnswer(inv -> {
+            ContestVp arg = inv.getArgument(0);
+            arg.setId(701L);
+            return true;
+        });
+        ContestVpVO created = vpManager.startContestVp(dto);
+        assertEquals(Constants.Contest.STATUS_RUNNING.getCode(), created.getStatus());
+        verify(redisTemplate).delete(expectedLockKey);
+
+        // 2. OI 赛制合并榜中 VP 分数高于正式第 1 时，正式选手仍保持原名次（不被顺延）
+        Contest oiContest = new Contest()
+                .setId(20L).setUid("u-creator").setType(Constants.Contest.TYPE_OI.getCode())
+                .setStatus(Constants.Contest.STATUS_ENDED.getCode()).setAllowVp(true)
+                .setStartTime(endedAcmContest.getStartTime()).setEndTime(endedAcmContest.getEndTime())
+                .setDuration(18000L).setSealRank(false).setOiRankScoreType("Highest")
+                .setOiRankScoreTime(true).setAwardType(0);
+
+        ContestRecordVO bobOi = acmRecord(21L, "u-bob", "bob", "A", 300L, 1, null, oiContest.getStartTime());
+        bobOi.setScore(100);
+        bobOi.setUseTime(10);
+        bobOi.setFirstScoreTime(300L);
+        ContestRecordVO carolOi = acmRecord(22L, "u-carol", "carol", "A", 600L, 1, null, oiContest.getStartTime());
+        carolOi.setScore(80);
+        carolOi.setUseTime(20);
+        carolOi.setFirstScoreTime(600L);
+        ContestRecordVO aliceVpOi = acmRecord(23L, "u-alice", "alice", "A", 200L, 1, 701L,
+                new Date(oiContest.getEndTime().getTime() + 3600_000L));
+        aliceVpOi.setScore(150);
+        aliceVpOi.setUseTime(5);
+        aliceVpOi.setFirstScoreTime(200L);
+
+        when(recordService.getOIContestRecord(eq(oiContest), isNull(), eq(false), eq(false)))
+                .thenReturn(Arrays.asList(bobOi, carolOi));
+        when(recordService.getVpOIContestRecord(eq(oiContest), isNull(), eq(18000L)))
+                .thenReturn(Collections.singletonList(aliceVpOi));
+
+        List<OIContestRankVO> oiMerged = rankCalcManager.calcOIRank(
+                false, false, oiContest, null, null, null, false, null, null, true);
+        assertEquals(3, oiMerged.size());
+        assertEquals(Boolean.TRUE, oiMerged.get(0).getIsVp());
+        assertEquals(1, oiMerged.get(0).getRank());
+        assertEquals("bob", oiMerged.get(1).getUsername());
+        assertEquals(1, oiMerged.get(1).getRank(), "OI 合并榜中 VP 不得挤占正式第 1 名次");
+        assertEquals("carol", oiMerged.get(2).getUsername());
+        assertEquals(2, oiMerged.get(2).getRank(), "OI 合并榜中 VP 不得挤占正式第 2 名次");
     }
 
     private ContestRecordVO acmRecord(Long id, String uid, String username, String displayId,

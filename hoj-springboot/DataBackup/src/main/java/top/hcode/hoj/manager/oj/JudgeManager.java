@@ -359,9 +359,18 @@ public class JudgeManager {
             }
             Contest contest = contestEntityService.getById(judge.getCid());
             Date now = new Date();
+            if (contestVpManager != null && contestVpManager.getScheduledVp(contest, userRolesVo.getUid(), now) != null) {
+                throw new StatusAccessDeniedException("您已预约本场比赛虚拟参赛，请等待开赛或取消预约后再查看提交详情！");
+            }
             ContestVp runningVp = contestVpManager != null ? contestVpManager.getRunningVp(contest, userRolesVo.getUid(), now) : null;
             if (runningVp != null) {
                 if (!userRolesVo.getUid().equals(judge.getUid())) {
+                    Date officialCutoff = contestVpManager.getOfficialReplayCutoffTime(contest, runningVp, now);
+                    if (judge.getSubmitTime() == null
+                            || judge.getSubmitTime().before(contest.getStartTime())
+                            || !judge.getSubmitTime().before(officialCutoff)) {
+                        throw new StatusAccessDeniedException("虚拟参赛进行中，暂不可查看该提交详情！");
+                    }
                     judge.setCode(null);
                     judge.setTime(null);
                     judge.setMemory(null);
@@ -370,7 +379,7 @@ public class JudgeManager {
                 } else if (contest.getType().intValue() == Constants.Contest.TYPE_OI.getCode()
                         && contestVpManager.isVpSealed(contest, runningVp, now)) {
                     Date vpSealStart = contestVpManager.getVpSealStartTime(contest, runningVp);
-                    if (vpSealStart != null && !judge.getSubmitTime().before(vpSealStart)) {
+                    if (vpSealStart != null && judge.getSubmitTime() != null && !judge.getSubmitTime().before(vpSealStart)) {
                         submissionInfoVo.setSubmission(new Judge().setStatus(Constants.Judge.STATUS_SUBMITTED_UNKNOWN_RESULT.getStatus()));
                         return submissionInfoVo;
                     }
@@ -581,6 +590,9 @@ public class JudgeManager {
 
         Contest contest = contestEntityService.getById(submitIdListDto.getCid());
         Date now = new Date();
+        if (contestVpManager != null && contestVpManager.getScheduledVp(contest, userRolesVo.getUid(), now) != null) {
+            return new HashMap<>();
+        }
         ContestVp runningVp = contestVpManager != null ? contestVpManager.getRunningVp(contest, userRolesVo.getUid(), now) : null;
         if (runningVp != null) {
             QueryWrapper<Judge> vpQueryWrapper = new QueryWrapper<>();
@@ -595,7 +607,9 @@ public class JudgeManager {
             HashMap<Long, Object> result = new HashMap<>();
             for (Judge judge : judgeList) {
                 if (!judge.getUid().equals(userRolesVo.getUid())
-                        && (judge.getSubmitTime().before(contest.getStartTime()) || !judge.getSubmitTime().before(officialCutoff))) {
+                        && (judge.getSubmitTime() == null
+                            || judge.getSubmitTime().before(contest.getStartTime())
+                            || !judge.getSubmitTime().before(officialCutoff))) {
                     continue;
                 }
                 judge.setCode(null);
@@ -692,6 +706,9 @@ public class JudgeManager {
             }
             Contest contest = contestEntityService.getById(judge.getCid());
             Date now = new Date();
+            if (contestVpManager != null && contestVpManager.getScheduledVp(contest, userRolesVo.getUid(), now) != null) {
+                throw new StatusForbiddenException("您已预约本场比赛虚拟参赛，请等待开赛或取消预约后再查看测试点详情！");
+            }
             ContestVp runningVp = contestVpManager != null ? contestVpManager.getRunningVp(contest, userRolesVo.getUid(), now) : null;
             if (runningVp != null) {
                 if (!judge.getUid().equals(userRolesVo.getUid())) {

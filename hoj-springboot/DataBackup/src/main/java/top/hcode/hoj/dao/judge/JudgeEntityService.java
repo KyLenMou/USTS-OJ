@@ -62,6 +62,23 @@ public interface JudgeEntityService extends IService<Judge> {
                                        Date vpStartTime,
                                        Date vpEndTime);
 
+    IPage<JudgeVO> getContestJudgeList(Integer limit,
+                                       Integer currentPage,
+                                       String displayId,
+                                       Long cid,
+                                       Integer status,
+                                       String username,
+                                       String uid,
+                                       Boolean beforeContestSubmit,
+                                       String rule,
+                                       Date startTime,
+                                       Date sealRankTime,
+                                       String sealTimeUid,
+                                       Boolean completeProblemID,
+                                       Date vpStartTime,
+                                       Date vpEndTime,
+                                       Date vpSealStartTime);
+
 
     void failToUseRedisPublishJudge(Long submitId, Long pid, Boolean isContest);
 

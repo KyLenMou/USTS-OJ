@@ -47,7 +47,8 @@ public interface JudgeMapper extends BaseMapper<Judge> {
                                        @Param("sealTimeUid") String sealTimeUid,
                                        @Param("completeProblemID") Boolean completeProblemID,
                                        @Param("vpStartTime") Date vpStartTime,
-                                       @Param("vpEndTime") Date vpEndTime);
+                                       @Param("vpEndTime") Date vpEndTime,
+                                       @Param("vpSealStartTime") Date vpSealStartTime);
 
     int getTodayJudgeNum();
 

@@ -563,6 +563,9 @@ public class ContestManager {
         if (runningVp != null) {
             Date officialStart = onlyMine ? runningVp.getStartTime() : contest.getStartTime();
             Date officialCutoff = onlyMine ? runningVp.getStartTime() : contestVpManager.getOfficialReplayCutoffTime(contest, runningVp, now);
+            boolean isOiVpSealed = contest.getType().intValue() == Constants.Contest.TYPE_OI.getCode()
+                    && contestVpManager.isVpSealed(contest, runningVp, now);
+            Date vpSealStartTime = isOiVpSealed ? contestVpManager.getVpSealStartTime(contest, runningVp) : null;
             contestJudgeList = judgeEntityService.getContestJudgeList(limit,
                     currentPage,
                     displayId,
@@ -577,11 +580,9 @@ public class ContestManager {
                     userRolesVo.getUid(),
                     completeProblemID,
                     runningVp.getStartTime(),
-                    runningVp.getEndTime());
+                    runningVp.getEndTime(),
+                    vpSealStartTime);
             if (contestJudgeList.getTotal() > 0) {
-                boolean isOiVpSealed = contest.getType().intValue() == Constants.Contest.TYPE_OI.getCode()
-                        && contestVpManager.isVpSealed(contest, runningVp, now);
-                Date vpSealStartTime = isOiVpSealed ? contestVpManager.getVpSealStartTime(contest, runningVp) : null;
                 contestJudgeList.getRecords().forEach(judgeVo -> {
                     if (!judgeVo.getUid().equals(userRolesVo.getUid())) {
                         judgeVo.setTime(null);

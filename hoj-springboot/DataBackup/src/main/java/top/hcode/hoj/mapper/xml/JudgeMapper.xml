@@ -62,7 +62,21 @@
                 AND j.username like concat('%',#{username},'%')
             </if>
             <if test="status!=null">
-                AND j.status = #{status}
+                <choose>
+                    <when test="vpSealStartTime != null and vpEndTime != null and status == -5">
+                        AND (
+                            j.status = #{status}
+                            OR (j.uid = #{sealTimeUid} AND j.submit_time >= #{vpSealStartTime} AND #{vpEndTime} > j.submit_time)
+                        )
+                    </when>
+                    <when test="vpSealStartTime != null and vpEndTime != null">
+                        AND j.status = #{status}
+                        AND NOT (j.uid = #{sealTimeUid} AND j.submit_time >= #{vpSealStartTime} AND #{vpEndTime} > j.submit_time)
+                    </when>
+                    <otherwise>
+                        AND j.status = #{status}
+                    </otherwise>
+                </choose>
             </if>
             <if test="uid!=null and uid!=''">
                 AND j.uid = #{uid}
