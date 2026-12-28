@@ -427,6 +427,7 @@
 
     <!-- 4. 节点详情 / 进阶延伸抽屉 -->
     <el-drawer
+      class="guide-drawer-wrapper"
       :visible.sync="drawerVisible"
       :size="drawerSize"
       :with-header="false"
@@ -2559,5 +2560,11 @@ export default {
   .rules-grid {
     grid-template-columns: 1fr;
   }
+}
+</style>
+
+<style>
+.guide-drawer-wrapper {
+  z-index: 2600 !important;
 }
 </style>
