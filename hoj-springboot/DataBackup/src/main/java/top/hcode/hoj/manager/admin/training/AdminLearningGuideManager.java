@@ -27,12 +27,15 @@ import top.hcode.hoj.pojo.vo.LearningGuideVO;
 import top.hcode.hoj.utils.Constants;
 
 import javax.annotation.Resource;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.stream.Collectors;
 
 @Component
 @Slf4j(topic = "hoj")
 public class AdminLearningGuideManager {
+
+    private static final int MAX_TEXT_BYTES = 65535;
 
     @Resource
     private LearningStageEntityService learningStageEntityService;
@@ -66,10 +69,14 @@ public class AdminLearningGuideManager {
         }
         Map<String, LearningGuideVO.ProblemItemVO> globalProblemMap = new HashMap<>();
         if (!allDisplayIds.isEmpty()) {
-            List<Problem> problems = problemEntityService.list(
-                    new QueryWrapper<Problem>()
-                            .select("id", "problem_id", "title", "difficulty")
-                            .in("problem_id", allDisplayIds)
+            List<Problem> problems = LearningGuideManager.queryInBatches(
+                    allDisplayIds,
+                    LearningGuideManager.MAX_IN_CLAUSE_SIZE,
+                    batch -> problemEntityService.list(
+                            new QueryWrapper<Problem>()
+                                    .select("id", "problem_id", "title", "difficulty")
+                                    .in("problem_id", batch)
+                    )
             );
             if (!CollectionUtils.isEmpty(problems)) {
                 for (Problem p : problems) {
@@ -320,7 +327,7 @@ public class AdminLearningGuideManager {
         validateBoundProblems(normalizedProblems);
         node.setProblemIds(normalizedProblemCsv);
 
-        List<Long> normalizedTags = LearningGuideManager.parseLongIds(node.getTagIds());
+        List<Long> normalizedTags = parseStrictLongIds(node.getTagIds(), "关联算法标签 ID");
         String normalizedTagCsv = joinLongIds(normalizedTags);
         if (normalizedTagCsv.length() > 255) {
             throw new StatusFailException("关联算法标签数量过多（超过字段长度上限）");
@@ -329,7 +336,7 @@ public class AdminLearningGuideManager {
         node.setTagIds(normalizedTagCsv);
 
         // 校验并规范化前置节点（存在性、自依赖与环依赖检测）
-        List<Long> prereqIds = LearningGuideManager.parseLongIds(node.getPrerequisiteIds());
+        List<Long> prereqIds = parseStrictLongIds(node.getPrerequisiteIds(), "前置知识节点 ID");
         String normalizedPrereqCsv = joinLongIds(prereqIds);
         if (normalizedPrereqCsv.length() > 255) {
             throw new StatusFailException("前置知识节点数量过多（超过字段长度上限）");
@@ -338,7 +345,14 @@ public class AdminLearningGuideManager {
         node.setPrerequisiteIds(normalizedPrereqCsv);
 
         // 校验并规范化参考资料 JSON 数组与 URL 安全协议白名单（拦截 javascript: / data: 等 XSS 链接）
-        node.setDocLinks(validateAndNormalizeDocLinks(node.getDocLinks()));
+        String normalizedDocLinks = validateAndNormalizeDocLinks(node.getDocLinks());
+        validateTextFieldLength(normalizedDocLinks, "配套参考资料");
+        node.setDocLinks(normalizedDocLinks);
+
+        validateTextFieldLength(node.getObjectives(), "学习要点");
+        validateTextFieldLength(node.getTemplateCpp(), "C++ 参考模板");
+        validateTextFieldLength(node.getTemplatePython(), "Python 参考模板");
+        validateTextFieldLength(node.getTemplateJava(), "Java 参考模板");
 
         node.setTitle(title);
         if (node.getBrief() != null) {
@@ -554,6 +568,36 @@ public class AdminLearningGuideManager {
                                 .set("prerequisite_ids", joinLongIds(filtered))
                 );
             }
+        }
+    }
+
+    private static List<Long> parseStrictLongIds(String csv, String fieldName) throws StatusFailException {
+        if (StringUtils.isEmpty(csv)) {
+            return Collections.emptyList();
+        }
+        Set<Long> dedup = new LinkedHashSet<>();
+        for (String part : csv.split("[,，\\s]+")) {
+            String trimmed = part.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            final long val;
+            try {
+                val = Long.parseLong(trimmed);
+            } catch (NumberFormatException e) {
+                throw new StatusFailException(fieldName + "格式无效（仅支持正整数）：" + trimmed);
+            }
+            if (val <= 0) {
+                throw new StatusFailException(fieldName + "必须为正整数：" + trimmed);
+            }
+            dedup.add(val);
+        }
+        return new ArrayList<>(dedup);
+    }
+
+    private static void validateTextFieldLength(String text, String fieldName) throws StatusFailException {
+        if (text != null && text.getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES) {
+            throw new StatusFailException(fieldName + "内容过长（不能超过 65535 字节）");
         }
     }
 

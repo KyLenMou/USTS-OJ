@@ -1832,19 +1832,31 @@ export default {
         return;
       }
       const reqAuthed = Boolean(this.isAuthenticated);
-      if (
-        !fromSubmission &&
+      const hasFreshSameNode =
         this.guideNodeId === rawId &&
         this.guideContextNode &&
         this.guideContextNode.id === rawId &&
-        this.guideContextAuthed === reqAuthed
-      ) {
+        this.guideContextAuthed === reqAuthed;
+      if (!fromSubmission && hasFreshSameNode) {
         this.$nextTick(() => this.resizeWatchHeight());
         return;
+      }
+      if (fromSubmission && hasFreshSameNode) {
+        const isAc =
+          this.result && this.result.status === JUDGE_STATUS_RESERVE["ac"];
+        const curProb = (this.guideContextNode.problems || []).find(
+          (p) => p && String(p.problemId) === String(this.problemID)
+        );
+        const isFirstAttempt = Boolean(curProb && curProb.userStatus === "todo");
+        if (!isAc && !isFirstAttempt) {
+          return;
+        }
       }
       if (this.guideNodeId !== rawId) {
         this.guideJustLit = false;
         this.guideNodeId = rawId;
+        this.guideContextNode = null;
+        this.guideContextAuthed = false;
       }
       const wasDone = Boolean(
         this.guideContextNode && this.guideContextNode.userStatus === "done"
@@ -2097,6 +2109,8 @@ export default {
         this.statusVisible = false;
         this.result = { status: 9 };
         this.init();
+      } else {
+        this.loadGuideContext(false);
       }
     },
     activeName() {

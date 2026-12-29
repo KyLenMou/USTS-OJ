@@ -36,7 +36,7 @@ public class LearningGuideManager {
     private static final int DEFAULT_PASS_THRESHOLD = 75;
     private static final long WEAK_TAG_WINDOW_MS = 30L * 24 * 3600 * 1000;
     private static final int WEAK_TAG_FAIL_THRESHOLD = 2;
-    private static final int MAX_IN_CLAUSE_SIZE = 500;
+    public static final int MAX_IN_CLAUSE_SIZE = 500;
 
     private static final List<Integer> NON_ATTEMPT_JUDGE_STATUSES = Arrays.asList(
             Constants.Judge.STATUS_ACCEPTED.getStatus(),
@@ -756,9 +756,9 @@ public class LearningGuideManager {
         return failsByTag;
     }
 
-    private static <T, R> List<R> queryInBatches(Collection<T> items,
-                                                 int batchSize,
-                                                 Function<List<T>, List<R>> fetcher) {
+    public static <T, R> List<R> queryInBatches(Collection<T> items,
+                                                int batchSize,
+                                                Function<List<T>, List<R>> fetcher) {
         if (CollectionUtils.isEmpty(items)) {
             return Collections.emptyList();
         }

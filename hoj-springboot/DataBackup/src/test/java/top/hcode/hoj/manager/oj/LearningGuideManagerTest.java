@@ -650,4 +650,53 @@ class LearningGuideManagerTest {
                 new LearningNode().setStageId(1L).setTitle("合法门槛").setMinDoneNodes(12));
         assertEquals(12, validNode.getMinDoneNodes());
     }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void adminStrictIdParsingTextLimitAndBatchedProblemListQueryWork() {
+        when(stageService.getById(1L)).thenReturn(stage1);
+
+        // 1. 非法 tagIds / prerequisiteIds 必须显式报错，不能静默丢弃
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("非法标签").setTagIds("10, abc")));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("负数标签").setTagIds("-5")));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("非法前置").setPrerequisiteIds("11, xyz")));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("零前置").setPrerequisiteIds("0")));
+
+        // 2. TEXT 字段超过 65535 UTF-8 字节必须友好拦截
+        StringBuilder oversized = new StringBuilder();
+        for (int i = 0; i < 66000; i++) {
+            oversized.append('a');
+        }
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("超长模板").setTemplateCpp(oversized.toString())));
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("超长要点").setObjectives(oversized.toString())));
+
+        // 3. 后台列表绑定超过 500 个题号时按 500 批分次 IN 查询
+        List<LearningNode> manyNodes = new ArrayList<>();
+        for (int g = 0; g < 6; g++) {
+            List<String> ids = new ArrayList<>();
+            for (int k = 1; k <= 105; k++) {
+                ids.add("P" + (g * 1000 + k));
+            }
+            manyNodes.add(new LearningNode()
+                    .setId(1000L + g)
+                    .setStageId(1L)
+                    .setTitle("节点" + g)
+                    .setProblemIds(String.join(",", ids))
+                    .setStatus(true));
+        }
+        when(stageService.list(any())).thenReturn(Collections.singletonList(stage1));
+        when(nodeService.list(any())).thenReturn(manyNodes);
+        reset(problemService);
+        when(problemService.list(any())).thenReturn(Collections.emptyList());
+
+        adminManager.getAdminLearningGuideList();
+        // 6 * 105 = 630 distinct problem IDs -> 2 batched queries (500 + 130)
+        verify(problemService, times(2)).list(any(QueryWrapper.class));
+    }
 }

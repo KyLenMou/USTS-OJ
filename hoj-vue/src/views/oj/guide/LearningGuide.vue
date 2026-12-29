@@ -1798,6 +1798,7 @@ export default {
     },
     goTraining(trainingId) {
       if (!this.isAuthenticated) {
+        this.closeDrawer();
         myMessage.warning(this.$i18n.t('m.Please_login_first'));
         this.$store.dispatch('changeModalStatus', { visible: true });
         return;

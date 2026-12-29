@@ -11,6 +11,7 @@
 ## 学习引导 / 算法技能树（Learning Guide）增量升级说明
 
 1. 已有线上库升级学习页面与后台学习管理功能时，**同样无需重跑 `hoj-update.sql`**，直接对 `hoj` 库执行一次独立条件幂等脚本（无存储过程，重复执行安全，不会覆盖后台已有配置）：
-   - [hoj-learning-guide.sql](hoj-learning-guide.sql)（创建 `learning_stage` / `learning_node` 表，并在两表均为空时初始化默认 6 分支 25 节点算法技能树数据）
-2. 若线上库已导入早期 4 阶段 10 节点默认模板且尚未在后台自定义配置，如需切换为 25 节点技能树，可先备份数据库，再清空 `learning_node` / `learning_stage` 后重新执行 `hoj-learning-guide.sql`。
-3. 全新部署直接导入 [hoj.sql](hoj.sql) 即可，已包含上述表结构与 25 节点初始数据。
+   - [hoj-learning-guide.sql](hoj-learning-guide.sql)（创建 `learning_stage` / `learning_node` 表，幂等补齐 `learning_stage.code` 唯一索引与 `learning_node.min_done_nodes` 字段，并在两表均为空时初始化默认 7 专题 51 节点原子化算法技能树）
+2. 若线上库已导入早期默认模板且尚未在后台自定义配置，如需切换为 7 专题 51 节点原子化技能树，可先备份数据库，再清空 `learning_node` / `learning_stage` 后重新执行 `hoj-learning-guide.sql`。
+3. 若历史 `learning_stage` 表已存在大小写重复的 `code`，增量脚本会安全跳过创建唯一索引以免中断升级；升级完成后建议执行 `SHOW INDEX FROM learning_stage;` 核对 `uk_learning_stage_code` 是否存在（若缺失，先清理重复 `code` 再重跑脚本即可）。
+4. 全新部署直接导入 [hoj.sql](hoj.sql) 即可，已包含上述表结构与 7 专题 51 节点初始数据。
