@@ -77,7 +77,7 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('m.Admin_Guide_Col_Prereqs')" min-width="150">
+            <el-table-column :label="$t('m.Admin_Guide_Col_Prereqs')" min-width="175">
               <template slot-scope="{ row }">
                 <template v-if="formatPrereqList(row.prerequisiteIds).length > 0">
                   <el-tag
@@ -91,7 +91,21 @@
                     {{ pre.title }}
                   </el-tag>
                 </template>
-                <span v-else class="muted">{{ $t('m.Admin_Guide_No_Prereq') }}</span>
+                <el-tag
+                  v-if="row.minDoneNodes > 0"
+                  size="mini"
+                  type="warning"
+                  effect="plain"
+                  style="margin: 2px 4px 2px 0"
+                >
+                  {{ $t('m.Admin_Guide_Min_Done_Badge', { count: row.minDoneNodes }) }}
+                </el-tag>
+                <span
+                  v-if="formatPrereqList(row.prerequisiteIds).length === 0 && !(row.minDoneNodes > 0)"
+                  class="muted"
+                >
+                  {{ $t('m.Admin_Guide_No_Prereq') }}
+                </span>
               </template>
             </el-table-column>
             <el-table-column :label="$t('m.Admin_Guide_Col_Binding')" min-width="210">
@@ -465,15 +479,19 @@
         </el-row>
 
         <el-row :gutter="12">
-          <el-col :span="12">
-            <el-form-item :label="$t('m.Admin_Guide_Pass_Threshold')">
-              <el-input-number v-model="nodeForm.passThreshold" :min="1" :max="100"></el-input-number>
+          <el-col :span="8">
+            <el-form-item :label="$t('m.Admin_Guide_Min_Done_Nodes')">
+              <el-input-number v-model="nodeForm.minDoneNodes" :min="0" :max="999" style="width: 112px"></el-input-number>
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+          <el-col :span="8">
+            <el-form-item :label="$t('m.Admin_Guide_Pass_Threshold')">
+              <el-input-number v-model="nodeForm.passThreshold" :min="1" :max="100" style="width: 112px"></el-input-number>
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
             <el-form-item :label="$t('m.Admin_Guide_Tag_Mastery')">
-              <el-input-number v-model="nodeForm.tagMasteryTarget" :min="0" :max="100"></el-input-number>
-              <span class="muted" style="margin-left: 6px">{{ $t('m.Admin_Guide_Zero_Disable') }}</span>
+              <el-input-number v-model="nodeForm.tagMasteryTarget" :min="0" :max="100" style="width: 112px"></el-input-number>
             </el-form-item>
           </el-col>
         </el-row>
@@ -927,7 +945,7 @@ export default {
       this.pickingProblemId = '';
       this.batchProblemInput = '';
       if (node) {
-        this.nodeForm = Object.assign({}, node);
+        this.nodeForm = Object.assign({ minDoneNodes: 0 }, node);
         this.nodeProblemIdList = this.parseStringCsvIds(node.problemIds);
         this.nodeTagIdList = this.parseCsvIds(node.tagIds);
         // 自动剔除已被删除的悬空前置节点 ID
@@ -945,6 +963,7 @@ export default {
           problemIds: '',
           tagIds: '',
           prerequisiteIds: '',
+          minDoneNodes: 0,
           objectives: '',
           templateCpp: '',
           templatePython: '',

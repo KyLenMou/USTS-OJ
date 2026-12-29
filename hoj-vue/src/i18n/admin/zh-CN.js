@@ -528,6 +528,8 @@ export const m = {
   Admin_Guide_Bind_Tags_Ph: '用于全站过题折算与薄弱点提醒',
   Admin_Guide_Prereq_Nodes: '前置知识节点',
   Admin_Guide_Prereq_Nodes_Ph: '可选：建议先修节点（自动拦截环依赖）',
+  Admin_Guide_Min_Done_Nodes: '解锁所需节点数',
+  Admin_Guide_Min_Done_Badge: '需完成 ≥ {count} 节点',
   Admin_Guide_Pass_Threshold: '通关阈值 (%)',
   Admin_Guide_Tag_Mastery: '标签掌握题数',
   Admin_Guide_Zero_Disable: '0 表示关闭',

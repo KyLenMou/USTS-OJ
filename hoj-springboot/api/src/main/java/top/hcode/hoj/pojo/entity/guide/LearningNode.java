@@ -53,6 +53,9 @@ public class LearningNode implements Serializable {
     @ApiModelProperty(value = "逗号分隔的前置节点ID列表")
     private String prerequisiteIds;
 
+    @ApiModelProperty(value = "解锁所需已完成节点总数(0表示不限制)")
+    private Integer minDoneNodes;
+
     @ApiModelProperty(value = "学习要点，按行分隔")
     private String objectives;
 

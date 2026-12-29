@@ -265,6 +265,9 @@ public class LearningGuideManager {
                         node.getId(), node.getPrerequisiteIds(), activeNodeIds, rawPrereqsById
                 );
 
+                int minDoneNodes = (node.getMinDoneNodes() != null && node.getMinDoneNodes() > 0)
+                        ? node.getMinDoneNodes() : 0;
+
                 nodeVOs.add(new LearningGuideVO.NodeVO()
                         .setId(node.getId())
                         .setStageId(node.getStageId())
@@ -276,6 +279,7 @@ public class LearningGuideManager {
                         .setProblemIds(node.getProblemIds())
                         .setTagIds(node.getTagIds())
                         .setPrerequisiteIds(visiblePrereqIds)
+                        .setMinDoneNodes(minDoneNodes)
                         .setObjectives(splitLines(node.getObjectives()))
                         .setTemplateCpp(node.getTemplateCpp())
                         .setTemplatePython(node.getTemplatePython())
@@ -306,7 +310,7 @@ public class LearningGuideManager {
                     .setNodes(nodeVOs));
         }
 
-        // 基于全图已完成节点集合计算每个节点的前置解锁状态（支持跨分支/任意顺序配置前置依赖）
+        // 基于全图已完成节点集合与已完成节点总数门槛计算每个节点的解锁状态（支持跨分支依赖 + 完成节点数解锁）
         for (LearningGuideVO.StageVO stageVO : stageVOs) {
             for (LearningGuideVO.NodeVO nodeVO : stageVO.getNodes()) {
                 boolean prereqsMet = true;
@@ -316,11 +320,16 @@ public class LearningGuideManager {
                         break;
                     }
                 }
-                nodeVO.setUnlocked(prereqsMet);
-                // 纯标签折算节点仅在开启了有效标签阈值、前置已解锁且已有同标签 AC 时进入学习中，
+                int minDone = nodeVO.getMinDoneNodes() != null ? nodeVO.getMinDoneNodes() : 0;
+                int otherDoneCount = "done".equals(nodeVO.getUserStatus())
+                        ? Math.max(0, doneNodeCount - 1)
+                        : doneNodeCount;
+                boolean unlocked = prereqsMet && otherDoneCount >= minDone;
+                nodeVO.setUnlocked(unlocked);
+                // 纯标签折算节点仅在开启了有效标签阈值、前置与完成节点数均已解锁且已有同标签 AC 时进入学习中，
                 // 避免标签折算关闭 (target=0) 或全站偶然过题让未解锁高阶节点越级进入学习中
                 if ("todo".equals(nodeVO.getUserStatus())
-                        && prereqsMet
+                        && unlocked
                         && nodeVO.getTotalCount() == 0
                         && nodeVO.getRequiredCount() > 0
                         && nodeVO.getTagAcCount() != null

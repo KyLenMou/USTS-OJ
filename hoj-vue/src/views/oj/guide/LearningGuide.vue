@@ -1,6 +1,6 @@
 <template>
   <div class="guide-page" v-loading="loading">
-    <!-- 1. 顶部精简 Hero：只展示当前技能树进度 + 下一步要攻克的精准技能 -->
+    <!-- 1. 顶部精简 Hero：当前技能树进度 + 下一步精准推荐 -->
     <el-card class="guide-card hero-card" shadow="never" :body-style="{ padding: 0 }">
       <div class="hero-bar">
         <div class="hero-left">
@@ -59,7 +59,7 @@
             <el-select
               v-model="selectedLang"
               size="mini"
-              style="width: 110px"
+              style="width: 112px"
               @change="handleLangChange"
             >
               <el-option :label="$t('m.Guide_Lang_Cpp')" value="cpp"></el-option>
@@ -75,7 +75,7 @@
       </div>
     </el-card>
 
-    <!-- 2. 轻量常用速查工具（置于技能树之上，默认折叠不占高度） -->
+    <!-- 2. 轻量常用速查工具（默认折叠，不占首屏高度） -->
     <el-card class="guide-card" shadow="never" :body-style="{ padding: 0 }">
       <div class="tool-row">
         <span class="tool-row-title">{{ $t('m.Guide_Quick_Tools_Title') }}</span>
@@ -166,50 +166,72 @@
       </div>
     </el-card>
 
-    <!-- 3. 核心：自上而下交互式算法技能树（DAG 拓扑图） -->
-    <el-card class="guide-card" shadow="never" :body-style="{ padding: 0 }">
+    <!-- 3. 核心：RimWorld 风格横向可拖拽交互式算法技能树 -->
+    <el-card class="guide-card tree-card" shadow="never" :body-style="{ padding: 0 }">
       <div class="tree-header">
-        <div class="branch-pills">
-          <button
-            type="button"
-            class="branch-pill"
-            :class="{ 'is-active': activeBranch === 'all' }"
-            @click="selectBranch('all')"
+        <div class="tree-header-left">
+          <el-input
+            v-model="searchKeyword"
+            size="mini"
+            clearable
+            prefix-icon="el-icon-search"
+            :placeholder="$t('m.Guide_Skill_Search_Ph')"
+            class="tree-search-input"
+            @keyup.enter.native="jumpToNextSearchMatch"
+          ></el-input>
+
+          <el-tag
+            v-if="activeBranchTrack"
+            size="small"
+            closable
+            effect="light"
+            @close="selectBranch('all')"
           >
-            {{ $t('m.Guide_Skill_All_Branches', { count: guide.totalNodeCount }) }}
-          </button>
-          <button
-            v-for="stage in guide.stages"
-            :key="stage.id"
-            type="button"
-            class="branch-pill"
-            :class="{ 'is-active': activeBranch === String(stage.id) }"
-            @click="selectBranch(String(stage.id))"
-          >
-            {{ stage.title }}
-          </button>
+            {{ activeBranchTrack.title }}
+          </el-tag>
+
+          <div class="tree-legend">
+            <span class="legend-item">
+              <span class="legend-dot" style="background: #19be6b"></span>
+              {{ $t('m.Guide_Skill_Legend_Done') }}
+            </span>
+            <span class="legend-item">
+              <span class="legend-dot" style="background: #409eff"></span>
+              {{ $t('m.Guide_Skill_Legend_Active') }}
+            </span>
+            <span class="legend-item">
+              <span class="legend-dot" style="background: #cfd6e2"></span>
+              {{ $t('m.Guide_Skill_Legend_Locked') }}
+            </span>
+            <span class="legend-item">
+              <span class="legend-dot" style="background: #e6a23c"></span>
+              {{ $t('m.Guide_Skill_Legend_Weak') }}
+            </span>
+          </div>
         </div>
 
-        <div class="tree-legend">
-          <span class="legend-item">
-            <span class="legend-dot" style="background: #19be6b"></span>
-            {{ $t('m.Guide_Skill_Legend_Done') }}
-          </span>
-          <span class="legend-item">
-            <span class="legend-dot" style="background: #409eff"></span>
-            {{ $t('m.Guide_Skill_Legend_Active') }}
-          </span>
-          <span class="legend-item">
-            <span class="legend-dot" style="background: #d3dae6"></span>
-            {{ $t('m.Guide_Skill_Legend_Locked') }}
-          </span>
-          <span class="legend-item">
-            <span class="legend-dot" style="background: #e6a23c"></span>
-            {{ $t('m.Guide_Skill_Legend_Weak') }}
-          </span>
+        <div class="tree-controls">
+          <el-button-group class="zoom-group">
+            <el-button size="mini" icon="el-icon-minus" @click="stepZoom(-0.12)"></el-button>
+            <el-button
+              size="mini"
+              class="zoom-pct-btn"
+              :title="$t('m.Guide_Skill_Reset_Zoom')"
+              @click="resetZoom"
+            >
+              {{ Math.round(zoom * 100) }}%
+            </el-button>
+            <el-button size="mini" icon="el-icon-plus" @click="stepZoom(0.12)"></el-button>
+          </el-button-group>
+          <el-button size="mini" icon="el-icon-full-screen" @click="fitAllToViewport">
+            {{ $t('m.Guide_Skill_Fit_View') }}
+          </el-button>
           <el-button
             v-if="recommendedNode"
             size="mini"
+            type="primary"
+            plain
+            icon="el-icon-aim"
             @click="focusRecommended"
           >
             {{ $t('m.Guide_Skill_Focus_Rec') }}
@@ -221,36 +243,91 @@
         <el-empty :description="$t('m.Guide_Empty_Roadmap')"></el-empty>
       </div>
 
-      <div v-else class="tree-viewport" ref="treeViewport">
+      <!-- 可拖拽 / 缩放画布视口 -->
+      <div
+        v-else
+        ref="treeViewport"
+        class="tree-viewport"
+        :class="{ 'is-grabbing': isDragging }"
+        @mousedown="onViewportMouseDown"
+        @touchstart.passive="onViewportTouchStart"
+        @touchmove="onViewportTouchMove"
+        @touchend="onViewportTouchEnd"
+        @wheel="onViewportWheel"
+      >
         <div
-          class="tree-canvas"
-          :style="{
-            width: treeLayout.canvasWidth + 'px',
-            height: treeLayout.canvasHeight + 'px',
-          }"
+          class="tree-stage"
+          :class="{ 'is-smooth': smoothTransform, 'is-compact-zoom': isCompactZoom }"
+          :style="stageTransformStyle"
         >
-          <!-- 顶部基础根基区柔光标签 -->
-          <div v-if="treeLayout.hasRootStage && treeLayout.rootStage" class="tier-root-tag">
-            {{ treeLayout.rootStage.title }}
-          </div>
-
-          <!-- 纵向分支柔和泳道底衬（底部自然淡出） -->
+          <!-- 1) 纵向层级时代交替底带 -->
           <div
-            v-for="bg in treeLayout.laneBackdrops"
-            :key="'bg-' + bg.stageId"
-            class="lane-backdrop"
-            :class="{ 'is-branch-focus': activeBranch === bg.stageKey }"
+            v-for="band in treeLayout.colBands"
+            :key="'col-' + band.col"
+            class="col-band"
+            :class="{ 'is-even': band.isEven, 'is-frontier': band.isFrontier }"
             :style="{
-              left: bg.left + 'px',
-              top: bg.top + 'px',
-              height: bg.height + 'px',
-              opacity: activeBranch !== 'all' && activeBranch !== bg.stageKey ? 0.35 : 1,
+              left: band.left + 'px',
+              width: band.width + 'px',
+              height: treeLayout.canvasHeight + 'px',
             }"
           ></div>
 
-          <!-- SVG 依赖连线 + 底部虚线延伸与尾迹 -->
+          <!-- 2) 顶部时代/层级列头标签 -->
+          <div
+            v-for="tier in treeLayout.tierHeaders"
+            :key="'tier-' + tier.col"
+            class="tier-header"
+            :class="{ 'is-frontier': tier.isFrontier }"
+            :style="{ left: tier.left + 'px', width: tier.width + 'px' }"
+          >
+            {{ tier.label }}
+          </div>
+
+          <!-- 3) 横向专题泳道底衬 + 左侧分支卡 -->
+          <div
+            v-for="track in treeLayout.tracks"
+            :key="'track-' + track.id"
+            class="track-band"
+            :class="{
+              'is-track-focus': activeBranch === track.stageKey,
+              'is-track-dim': activeBranch !== 'all' && activeBranch !== track.stageKey,
+            }"
+            :style="{
+              top: track.top + 'px',
+              height: track.height + 'px',
+              width: treeLayout.canvasWidth - 32 + 'px',
+              borderLeftColor: track.theme.accent,
+            }"
+          >
+            <div
+              class="track-label-box"
+              :style="{ backgroundColor: track.theme.softBg, borderRightColor: track.theme.softBorder }"
+              @click.stop="handleTrackLabelClick(track.stageKey)"
+            >
+              <div class="track-label-title" :style="{ color: track.theme.accent }">
+                {{ track.title }}
+              </div>
+              <div class="track-label-progress">
+                <div class="track-mini-bar">
+                  <div
+                    class="track-mini-fill"
+                    :style="{
+                      width: (track.nodeCount ? Math.round((track.doneCount / track.nodeCount) * 100) : 0) + '%',
+                      backgroundColor: track.theme.accent,
+                    }"
+                  ></div>
+                </div>
+                <span class="track-label-stat">{{ track.doneCount }}/{{ track.nodeCount }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4) SVG 直角圆角连线（分普通层与高亮层，确保悬停追溯线路绝不被压盖） -->
           <svg
             class="tree-svg"
+            :width="treeLayout.canvasWidth"
+            :height="treeLayout.canvasHeight"
             :viewBox="`0 0 ${treeLayout.canvasWidth} ${treeLayout.canvasHeight}`"
           >
             <defs>
@@ -261,100 +338,75 @@
                 <path d="M 0 1 L 10 5 L 0 9 z" fill="#409eff" />
               </marker>
               <marker id="arrow-locked" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="#c8d0dc" />
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#c0c8d6" />
               </marker>
-              <linearGradient id="ray-grad-done" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#19be6b" stop-opacity="0.92" />
-                <stop offset="100%" stop-color="#19be6b" stop-opacity="0.35" />
-              </linearGradient>
-              <linearGradient id="ray-grad-active" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#409eff" stop-opacity="0.82" />
-                <stop offset="100%" stop-color="#409eff" stop-opacity="0.28" />
-              </linearGradient>
-              <linearGradient id="ray-grad-muted" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#b8c4d4" stop-opacity="0.82" />
-                <stop offset="100%" stop-color="#9cb7d4" stop-opacity="0.35" />
-              </linearGradient>
-              <linearGradient id="ray-fan-done" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#19be6b" stop-opacity="0.45" />
-                <stop offset="100%" stop-color="#19be6b" stop-opacity="0.12" />
-              </linearGradient>
-              <linearGradient id="ray-fan-blue" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#a0b8d0" stop-opacity="0.5" />
-                <stop offset="100%" stop-color="#8cc5ff" stop-opacity="0.14" />
-              </linearGradient>
-              <linearGradient id="tail-grad-done" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#19be6b" stop-opacity="0.52" />
-                <stop offset="100%" stop-color="#19be6b" stop-opacity="0" />
-              </linearGradient>
-              <linearGradient id="tail-grad-blue" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#9db5ce" stop-opacity="0.58" />
-                <stop offset="100%" stop-color="#9db5ce" stop-opacity="0" />
-              </linearGradient>
+              <marker id="arrow-child" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#67c23a" />
+              </marker>
             </defs>
 
+            <!-- 基础层连线 -->
             <path
-              v-for="edge in treeLayout.edges"
+              v-for="edge in baseEdges"
               :key="edge.key"
               :d="edge.d"
-              :marker-end="isPrereqEdge(edge) ? 'url(#arrow-unlocked)' : edge.baseMarker"
+              :marker-end="edge.baseMarker"
               class="tree-edge"
               :class="[
                 edge.statusClass,
                 {
+                  'is-cross-track': !edge.sameTrack,
                   'is-branch-dim': !isEdgeInBranch(edge),
-                  'is-hover-edge': isDirectHoverEdge(edge),
-                  'is-prereq-edge': isPrereqEdge(edge),
+                  'is-hover-dim': hoveredId != null,
                 },
               ]"
             />
 
+            <!-- 延伸虚线 -->
             <path
-              v-for="ray in treeLayout.horizonRays"
+              v-for="ray in treeLayout.frontierRays"
               :key="ray.key"
               :d="ray.d"
-              :stroke="ray.stroke"
-              class="horizon-ray"
-              :class="[
-                ray.kind,
-                {
-                  'is-ray-lit': ray.isLit,
-                  'is-ray-hover': hoveredId != null && hoveredId === ray.parentId,
-                  'is-branch-dim': activeBranch !== 'all' && activeBranch !== ray.stageKey,
-                },
-              ]"
+              class="frontier-ray"
+              :class="{
+                'is-lit': ray.isLit,
+                'is-hover-active': hoveredId != null && hoveredId === ray.parentId,
+                'is-branch-dim': activeBranch !== 'all' && activeBranch !== ray.stageKey,
+                'is-hover-dim': hoveredId != null && hoveredId !== ray.parentId,
+              }"
+            />
+
+            <!-- 高亮层连线（始终置顶） -->
+            <path
+              v-for="edge in highlightedEdges"
+              :key="'hi-' + edge.key"
+              :d="edge.d"
+              :marker-end="getHighlightedEdgeMarker(edge)"
+              class="tree-edge is-edge-highlighted"
+              :class="getHighlightedEdgeClass(edge)"
             />
           </svg>
 
-          <!-- 纵向分支列头标签 -->
-          <div
-            v-for="lane in treeLayout.laneLabels"
-            :key="'lane-' + lane.stageId"
-            class="lane-label"
-            :class="{ 'is-branch-focus': activeBranch === lane.stageKey }"
-            :style="{
-              top: lane.top + 'px',
-              left: lane.left + 'px',
-              opacity: activeBranch !== 'all' && activeBranch !== lane.stageKey ? 0.25 : 1,
-            }"
-          >
-            {{ lane.text }}
-          </div>
-
-          <!-- 技能节点卡片 -->
+          <!-- 5) RimWorld 风格紧凑科技节点卡片 -->
           <div
             v-for="node in treeLayout.positionedNodes"
             :key="node.id"
-            :ref="'skillNode_' + node.id"
             class="skill-node"
             :class="[
               'state-' + node.visualStatus,
               {
-                'is-side-node': node.isSide,
                 'is-recommended': isRecommendedNode(node),
                 'is-branch-dim': !branchRelatedIds.has(node.id),
+                'is-search-match': searchMatchIdSet.has(node.id),
+                'is-search-dim': hasActiveSearch && !searchMatchIdSet.has(node.id),
                 'is-self-hover': hoveredId === node.id,
-                'is-prereq-highlight': isPrereqHighlighted(node.id),
+                'is-ancestor-hi': hoverRelations.ancestorNodes.has(node.id),
+                'is-child-hi': hoverRelations.childNodes.has(node.id),
+                'is-hover-dim':
+                  hoveredId != null &&
+                  hoveredId !== node.id &&
+                  !hoverRelations.ancestorNodes.has(node.id) &&
+                  !hoverRelations.childNodes.has(node.id),
               },
             ]"
             :style="{
@@ -365,7 +417,7 @@
             }"
             @mouseenter="setHover(node.id)"
             @mouseleave="setHover(null)"
-            @click="openNodeDrawer(node)"
+            @click="handleNodeClick(node)"
           >
             <span v-if="node.weakHint" class="node-float-badge badge-weak">
               {{ $t('m.Guide_Badge_Weak') }}
@@ -375,7 +427,7 @@
             </span>
 
             <div class="node-top">
-              <div class="node-name">{{ node.title }}</div>
+              <div class="node-name" :title="node.title">{{ node.title }}</div>
               <span class="node-status-icon" :class="'icon-' + node.visualStatus">
                 <template v-if="node.visualStatus === 'done'">✓</template>
                 <template v-else-if="node.visualStatus === 'doing'">●</template>
@@ -384,19 +436,22 @@
               </span>
             </div>
 
-            <div v-if="node.isSide && node.brief" class="node-sub">
-              {{ node.brief }}
-            </div>
-
             <div class="node-bottom">
               <div class="node-mini-bar">
                 <div class="node-mini-fill" :style="{ width: (node.progress || 0) + '%' }"></div>
               </div>
-              <span class="node-meta-num">{{ formatNodeCounter(node) }}</span>
+              <span
+                v-if="node.minDoneNodes > 0 && !isMinDoneMet(node)"
+                class="node-gate-pill is-unmet"
+                :title="$t('m.Guide_Skill_Min_Done_Unmet', { done: guide.doneNodeCount || 0, req: node.minDoneNodes, rem: Math.max(0, node.minDoneNodes - (guide.doneNodeCount || 0)) })"
+              >
+                {{ $t('m.Guide_Skill_Min_Done_Badge', { count: node.minDoneNodes }) }}
+              </span>
+              <span v-else class="node-meta-num">{{ formatNodeCounter(node) }}</span>
             </div>
           </div>
 
-          <!-- 底部虚线钩边延伸节点（无底部标语条） -->
+          <!-- 6) 最右侧虚线进阶延伸卡片 -->
           <div
             v-for="fr in treeLayout.frontierNodes"
             :key="fr.id"
@@ -404,6 +459,7 @@
             :class="{
               'is-parent-done': fr.parentDone,
               'is-branch-dim': activeBranch !== 'all' && activeBranch !== fr.stageKey,
+              'is-hover-dim': hoveredId != null && !fr.parentIds.includes(hoveredId),
             }"
             :style="{
               left: fr.x + 'px',
@@ -411,9 +467,7 @@
               width: fr.w + 'px',
               height: fr.h + 'px',
             }"
-            @mouseenter="setHover(fr.parentId)"
-            @mouseleave="setHover(null)"
-            @click="openFrontierDrawer(fr)"
+            @click="handleFrontierClick(fr)"
           >
             <div class="frontier-top">
               <div class="frontier-primary">{{ fr.primaryLabel }}</div>
@@ -421,6 +475,72 @@
             </div>
             <div class="frontier-secondary">{{ fr.secondaryLabel }}</div>
           </div>
+        </div>
+
+        <!-- 左下角 RimWorld 风格实时悬停情报条 -->
+        <transition name="el-fade-in-linear">
+          <div v-if="hoveredNode && !isDragging" class="hover-hud">
+            <div class="hover-hud-head">
+              <span
+                class="hover-hud-track"
+                :style="{
+                  color: hoveredNode.trackTheme.accent,
+                  backgroundColor: hoveredNode.trackTheme.badgeBg,
+                }"
+              >
+                {{ hoveredNode.stageTitle }}
+              </span>
+              <strong class="hover-hud-title">{{ hoveredNode.title }}</strong>
+              <el-tag
+                size="mini"
+                :type="visualStatusTagType(hoveredNode.visualStatus)"
+                effect="light"
+              >
+                {{ visualStatusText(hoveredNode.visualStatus) }}
+              </el-tag>
+            </div>
+            <div v-if="hoveredNode.brief" class="hover-hud-brief">{{ hoveredNode.brief }}</div>
+            <div class="hover-hud-meta">
+              <span>
+                <strong>{{ $t('m.Guide_Skill_Hover_Prereq') }}</strong>
+                <template v-if="hoveredNodePrereqs.length > 0">
+                  <span
+                    v-for="(p, idx) in hoveredNodePrereqs"
+                    :key="p.id"
+                    class="hud-rel-item"
+                    :class="{ 'is-done': p.visualStatus === 'done' }"
+                  >
+                    {{ p.visualStatus === 'done' ? '✓' : '○' }}{{ p.title }}<template v-if="idx < hoveredNodePrereqs.length - 1">、</template>
+                  </span>
+                </template>
+                <span v-else class="muted-text">{{ $t('m.Guide_Skill_Hover_No_Prereq') }}</span>
+              </span>
+
+              <span
+                v-if="hoveredNode.minDoneNodes > 0"
+                class="hud-gate"
+                :class="{ 'is-met': isMinDoneMet(hoveredNode) }"
+              >
+                · {{ $t('m.Guide_Skill_Min_Done_Label') }}
+                {{ effectiveDoneForNode(hoveredNode) }}/{{ hoveredNode.minDoneNodes }}
+              </span>
+
+              <span v-if="hoveredNodeChildren.length > 0">
+                · <strong>{{ $t('m.Guide_Skill_Hover_Next') }}</strong>
+                <span v-for="(c, idx) in hoveredNodeChildren.slice(0, 4)" :key="c.id" class="hud-child-item">
+                  {{ c.title }}<template v-if="idx < Math.min(4, hoveredNodeChildren.length) - 1">、</template>
+                </span>
+                <span v-if="hoveredNodeChildren.length > 4" class="muted-text">
+                  +{{ hoveredNodeChildren.length - 4 }}
+                </span>
+              </span>
+            </div>
+          </div>
+        </transition>
+
+        <!-- 右下角极简操作提示 -->
+        <div class="viewport-hint">
+          {{ $t('m.Guide_Skill_Pan_Hint') }}
         </div>
       </div>
     </el-card>
@@ -471,7 +591,7 @@
         </div>
 
         <div class="drawer-body">
-          <!-- 上下游依赖与点亮条件 -->
+          <!-- 上下游依赖与解锁门槛 -->
           <div class="chain-box">
             <div class="chain-progress-top">
               <strong class="chain-summary-text">{{ activeNodeMasterySummary }}</strong>
@@ -513,6 +633,34 @@
               </span>
             </div>
 
+            <div v-if="activeNode.minDoneNodes > 0" class="chain-line">
+              <span class="muted-text">{{ $t('m.Guide_Skill_Min_Done_Label') }}</span>
+              <span
+                class="gate-status-badge"
+                :class="isMinDoneMet(activeNode) ? 'is-met' : 'is-unmet'"
+              >
+                <template v-if="isMinDoneMet(activeNode)">
+                  ✓
+                  {{
+                    $t('m.Guide_Skill_Min_Done_Met', {
+                      done: effectiveDoneForNode(activeNode),
+                      req: activeNode.minDoneNodes,
+                    })
+                  }}
+                </template>
+                <template v-else>
+                  🔒
+                  {{
+                    $t('m.Guide_Skill_Min_Done_Unmet', {
+                      done: effectiveDoneForNode(activeNode),
+                      req: activeNode.minDoneNodes,
+                      rem: Math.max(0, activeNode.minDoneNodes - effectiveDoneForNode(activeNode)),
+                    })
+                  }}
+                </template>
+              </span>
+            </div>
+
             <div class="chain-line">
               <span class="muted-text">{{ $t('m.Guide_Skill_Chain_Next') }}</span>
               <template v-if="activeNodeChildren.length > 0">
@@ -540,7 +688,7 @@
             </div>
           </div>
 
-          <!-- 推荐练习题单（同步真实 AC / 尝试状态） -->
+          <!-- 推荐练习题单 -->
           <div>
             <div class="drawer-block-head">
               <span class="drawer-block-title">{{ $t('m.Guide_Drawer_Problems') }}</span>
@@ -692,7 +840,7 @@
         </div>
       </div>
 
-      <!-- B. 底部进阶延伸抽屉 -->
+      <!-- B. 进阶延伸抽屉 -->
       <div class="drawer-shell" v-else-if="drawerMode === 'frontier' && activeFrontier">
         <div class="drawer-header">
           <div>
@@ -769,12 +917,15 @@ import { PROBLEM_LEVEL } from '@/common/constants';
 import { mapGetters, mapState } from 'vuex';
 import {
   buildSkillTreeLayout,
-  computeAncestorPrereqs,
   computeBranchRelatedIds,
+  computeHoverRelations,
   parseObjectivesAndPitfalls,
 } from './skillTreeConfig';
 
 const GUIDE_LANG_STORAGE_KEY = 'USTS_OJ_GUIDE_LANG';
+const MIN_ZOOM = 0.28;
+const MAX_ZOOM = 1.25;
+const DRAG_THRESHOLD_PX = 5;
 
 export default {
   name: 'LearningGuide',
@@ -793,6 +944,8 @@ export default {
       },
       selectedLang: localStorage.getItem(GUIDE_LANG_STORAGE_KEY) || 'cpp',
       activeBranch: 'all',
+      searchKeyword: '',
+      searchMatchCursor: 0,
       hoveredId: null,
       openToolKey: null,
       selectedJudgeCode: 'WA',
@@ -800,7 +953,21 @@ export default {
       drawerVisible: false,
       drawerMode: 'node',
       activeNodeId: null,
-      activeFrontierParentId: null,
+      activeFrontierStageId: null,
+      // RimWorld pan & zoom state
+      panX: 12,
+      panY: 10,
+      zoom: 0.9,
+      isDragging: false,
+      smoothTransform: false,
+      pointerDown: false,
+      dragStartX: 0,
+      dragStartY: 0,
+      originPanX: 0,
+      originPanY: 0,
+      suppressNextClick: false,
+      smoothTimer: null,
+      initialViewApplied: false,
       judgeStatuses: [
         {
           code: 'AC',
@@ -890,10 +1057,15 @@ export default {
   },
   mounted() {
     window.addEventListener('resize', this.handleWindowResize);
+    window.addEventListener('mousemove', this.onWindowMouseMove);
+    window.addEventListener('mouseup', this.onWindowMouseUp);
     this.fetchLearningGuide();
   },
   beforeDestroy() {
     window.removeEventListener('resize', this.handleWindowResize);
+    window.removeEventListener('mousemove', this.onWindowMouseMove);
+    window.removeEventListener('mouseup', this.onWindowMouseUp);
+    if (this.smoothTimer) clearTimeout(this.smoothTimer);
   },
   computed: {
     ...mapState(['websiteConfig']),
@@ -907,6 +1079,16 @@ export default {
     treeLayout() {
       return buildSkillTreeLayout(this.guide.stages, this.isEnglish);
     },
+    isCompactZoom() {
+      return this.zoom < 0.7;
+    },
+    stageTransformStyle() {
+      return {
+        width: `${this.treeLayout.canvasWidth}px`,
+        height: `${this.treeLayout.canvasHeight}px`,
+        transform: `translate3d(${this.panX}px, ${this.panY}px, 0) scale(${this.zoom})`,
+      };
+    },
     branchRelatedIds() {
       return computeBranchRelatedIds(
         this.activeBranch,
@@ -914,14 +1096,62 @@ export default {
         this.treeLayout.nodeById
       );
     },
+    activeBranchTrack() {
+      if (this.activeBranch === 'all') return null;
+      return this.treeLayout.tracks.find((t) => t.stageKey === this.activeBranch) || null;
+    },
+    trimmedSearch() {
+      return String(this.searchKeyword || '').trim().toLowerCase();
+    },
+    hasActiveSearch() {
+      return this.trimmedSearch.length > 0;
+    },
+    searchMatchedNodes() {
+      if (!this.hasActiveSearch) return [];
+      const kw = this.trimmedSearch;
+      return this.treeLayout.positionedNodes.filter((n) => {
+        const title = String(n.title || '').toLowerCase();
+        const brief = String(n.brief || '').toLowerCase();
+        return title.includes(kw) || brief.includes(kw);
+      });
+    },
+    searchMatchIdSet() {
+      return new Set(this.searchMatchedNodes.map((n) => n.id));
+    },
     hoveredNode() {
       return this.hoveredId != null ? this.treeLayout.nodeById[this.hoveredId] || null : null;
     },
-    hoveredLocked() {
-      return Boolean(this.hoveredNode && this.hoveredNode.visualStatus === 'locked');
+    hoverRelations() {
+      return computeHoverRelations(
+        this.hoveredId,
+        this.treeLayout.nodeById,
+        this.treeLayout.childrenById
+      );
     },
-    prereqTrace() {
-      return computeAncestorPrereqs(this.hoveredId, this.treeLayout.nodeById);
+    hoveredNodePrereqs() {
+      if (!this.hoveredNode || !this.hoveredNode.prerequisiteIds) return [];
+      return this.hoveredNode.prerequisiteIds
+        .map((id) => this.treeLayout.nodeById[id])
+        .filter(Boolean);
+    },
+    hoveredNodeChildren() {
+      if (!this.hoveredNode) return [];
+      const childIds = this.treeLayout.childrenById[this.hoveredNode.id] || [];
+      return childIds.map((id) => this.treeLayout.nodeById[id]).filter(Boolean);
+    },
+    baseEdges() {
+      // 常态隐藏从「编程根基」连向其他专题的跨泳道管线，消除纵向干线杂乱；悬停任意节点时仍在 highlightedEdges 中完整高亮
+      const visibleBase = this.treeLayout.edges.filter((e) => !(e.fromBasics && !e.sameTrack));
+      if (this.hoveredId == null) return visibleBase;
+      return visibleBase.filter(
+        (e) => !this.hoverRelations.ancestorEdges.has(e.key) && !this.hoverRelations.childEdges.has(e.key)
+      );
+    },
+    highlightedEdges() {
+      if (this.hoveredId == null) return [];
+      return this.treeLayout.edges.filter(
+        (e) => this.hoverRelations.ancestorEdges.has(e.key) || this.hoverRelations.childEdges.has(e.key)
+      );
     },
     litPct() {
       if (!this.guide.totalNodeCount) return 0;
@@ -1027,8 +1257,8 @@ export default {
       return this.activeNodeId != null ? this.treeLayout.nodeById[this.activeNodeId] || null : null;
     },
     activeFrontier() {
-      return this.activeFrontierParentId != null
-        ? this.treeLayout.frontierByParentId[this.activeFrontierParentId] || null
+      return this.activeFrontierStageId != null
+        ? this.treeLayout.frontierByStageId[this.activeFrontierStageId] || null
         : null;
     },
     activeFrontierParentNode() {
@@ -1044,13 +1274,16 @@ export default {
     },
     activeNodeChildren() {
       if (!this.activeNode) return [];
-      return this.treeLayout.positionedNodes.filter((n) =>
-        (n.prerequisiteIds || []).includes(this.activeNode.id)
-      );
+      const childIds = this.treeLayout.childrenById[this.activeNode.id] || [];
+      return childIds.map((id) => this.treeLayout.nodeById[id]).filter(Boolean);
     },
     activeNodeFrontier() {
       if (!this.activeNode) return null;
-      return this.treeLayout.frontierByParentId[this.activeNode.id] || null;
+      return (
+        this.treeLayout.frontierByParentId[this.activeNode.id] ||
+        this.treeLayout.frontierByStageId[this.activeNode.stageId] ||
+        null
+      );
     },
     activeNodeParsedObjectives() {
       return parseObjectivesAndPitfalls(this.activeNode ? this.activeNode.objectives : []);
@@ -1122,6 +1355,9 @@ export default {
     isAuthenticated() {
       this.fetchLearningGuide();
     },
+    searchKeyword() {
+      this.searchMatchCursor = 0;
+    },
     '$route.query.node'() {
       if (this.treeLayout.positionedNodes.length > 0) {
         this.consumeRouteTargetNode();
@@ -1131,6 +1367,7 @@ export default {
   methods: {
     handleWindowResize() {
       this.viewportWidth = window.innerWidth;
+      this.clampPan();
     },
     fetchLearningGuide() {
       this.loading = true;
@@ -1142,16 +1379,212 @@ export default {
             const exists = (this.guide.stages || []).some((s) => String(s.id) === this.activeBranch);
             if (!exists) this.activeBranch = 'all';
           }
-          if (this.drawerMode === 'node' && this.activeNodeId != null && !this.treeLayout.nodeById[this.activeNodeId]) {
+          if (
+            this.drawerMode === 'node' &&
+            this.activeNodeId != null &&
+            !this.treeLayout.nodeById[this.activeNodeId]
+          ) {
             this.closeDrawer();
           }
-          this.consumeRouteTargetNode();
+          this.$nextTick(() => {
+            if (!this.initialViewApplied && this.treeLayout.positionedNodes.length > 0) {
+              this.initialViewApplied = true;
+              this.panX = 12;
+              this.panY = 10;
+              this.zoom = this.viewportWidth < 768 ? 0.68 : 0.88;
+              this.clampPan();
+            }
+            this.consumeRouteTargetNode();
+          });
           this.loading = false;
         },
         () => {
           this.loading = false;
         }
       );
+    },
+    // ==================== Pan & Zoom Camera ====================
+    triggerSmoothTransform() {
+      this.smoothTransform = true;
+      if (this.smoothTimer) clearTimeout(this.smoothTimer);
+      this.smoothTimer = setTimeout(() => {
+        this.smoothTransform = false;
+      }, 260);
+    },
+    clampPan(nextX = this.panX, nextY = this.panY, targetZoom = this.zoom) {
+      const vp = this.$refs.treeViewport;
+      if (!vp) {
+        this.panX = nextX;
+        this.panY = nextY;
+        return;
+      }
+      const vw = vp.clientWidth;
+      const vh = vp.clientHeight;
+      const cw = this.treeLayout.canvasWidth * targetZoom;
+      const ch = this.treeLayout.canvasHeight * targetZoom;
+      const pad = 96;
+      const minX = Math.min(pad, vw - cw - pad);
+      const maxX = Math.max(pad, vw - cw > 0 ? Math.round((vw - cw) / 2) + pad : pad);
+      const minY = Math.min(pad, vh - ch - pad);
+      const maxY = Math.max(pad, vh - ch > 0 ? Math.round((vh - ch) / 2) + pad : pad);
+      this.panX = Math.round(Math.max(minX, Math.min(maxX, nextX)));
+      this.panY = Math.round(Math.max(minY, Math.min(maxY, nextY)));
+    },
+    onViewportMouseDown(e) {
+      if (e.button !== 0) return;
+      this.smoothTransform = false;
+      this.pointerDown = true;
+      this.isDragging = false;
+      this.dragStartX = e.clientX;
+      this.dragStartY = e.clientY;
+      this.originPanX = this.panX;
+      this.originPanY = this.panY;
+    },
+    onWindowMouseMove(e) {
+      if (!this.pointerDown) return;
+      const dx = e.clientX - this.dragStartX;
+      const dy = e.clientY - this.dragStartY;
+      if (!this.isDragging && Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) {
+        this.isDragging = true;
+        this.hoveredId = null;
+      }
+      if (this.isDragging) {
+        this.clampPan(this.originPanX + dx, this.originPanY + dy, this.zoom);
+      }
+    },
+    onWindowMouseUp() {
+      if (!this.pointerDown) return;
+      const dragged = this.isDragging;
+      this.pointerDown = false;
+      this.isDragging = false;
+      if (dragged) {
+        this.suppressNextClick = true;
+        setTimeout(() => {
+          this.suppressNextClick = false;
+        }, 0);
+      }
+    },
+    onViewportTouchStart(e) {
+      if (!e.touches || e.touches.length !== 1) return;
+      this.smoothTransform = false;
+      this.pointerDown = true;
+      this.isDragging = false;
+      this.dragStartX = e.touches[0].clientX;
+      this.dragStartY = e.touches[0].clientY;
+      this.originPanX = this.panX;
+      this.originPanY = this.panY;
+    },
+    onViewportTouchMove(e) {
+      if (!this.pointerDown || !e.touches || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - this.dragStartX;
+      const dy = e.touches[0].clientY - this.dragStartY;
+      if (!this.isDragging && Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) {
+        this.isDragging = true;
+        this.hoveredId = null;
+      }
+      if (this.isDragging) {
+        e.preventDefault();
+        this.clampPan(this.originPanX + dx, this.originPanY + dy, this.zoom);
+      }
+    },
+    onViewportTouchEnd() {
+      this.onWindowMouseUp();
+    },
+    onViewportWheel(e) {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const vp = this.$refs.treeViewport;
+        if (!vp) return;
+        const rect = vp.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        const factor = e.deltaY < 0 ? 1.1 : 0.91;
+        this.applyZoomAround(this.zoom * factor, mx, my, false);
+      } else if (e.shiftKey) {
+        e.preventDefault();
+        this.smoothTransform = false;
+        this.clampPan(this.panX - e.deltaY, this.panY, this.zoom);
+      }
+    },
+    applyZoomAround(nextZoom, anchorX, anchorY, animate = true) {
+      const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(nextZoom.toFixed(3))));
+      if (Math.abs(clamped - this.zoom) < 0.001) return;
+      const worldX = (anchorX - this.panX) / this.zoom;
+      const worldY = (anchorY - this.panY) / this.zoom;
+      const newPanX = anchorX - worldX * clamped;
+      const newPanY = anchorY - worldY * clamped;
+      if (animate) this.triggerSmoothTransform();
+      else this.smoothTransform = false;
+      this.zoom = clamped;
+      this.clampPan(newPanX, newPanY, clamped);
+    },
+    stepZoom(delta) {
+      const vp = this.$refs.treeViewport;
+      const cx = vp ? vp.clientWidth / 2 : 500;
+      const cy = vp ? vp.clientHeight / 2 : 300;
+      this.applyZoomAround(this.zoom + delta, cx, cy, true);
+    },
+    resetZoom() {
+      const vp = this.$refs.treeViewport;
+      const cx = vp ? vp.clientWidth / 2 : 500;
+      const cy = vp ? vp.clientHeight / 2 : 300;
+      this.applyZoomAround(1.0, cx, cy, true);
+    },
+    fitAllToViewport() {
+      const vp = this.$refs.treeViewport;
+      if (!vp) return;
+      const vw = vp.clientWidth;
+      const vh = vp.clientHeight;
+      const padX = 16;
+      const topReserve = 12;
+      const bottomReserve = this.viewportWidth < 768 ? 14 : 36;
+      const availW = Math.max(200, vw - padX * 2);
+      const availH = Math.max(200, vh - topReserve - bottomReserve);
+      const scaleX = availW / this.treeLayout.canvasWidth;
+      const scaleY = availH / this.treeLayout.canvasHeight;
+      const targetZoom = Math.max(MIN_ZOOM, Math.min(1.0, Math.min(scaleX, scaleY)));
+      this.triggerSmoothTransform();
+      this.zoom = Number(targetZoom.toFixed(3));
+      const scaledW = this.treeLayout.canvasWidth * this.zoom;
+      const scaledH = this.treeLayout.canvasHeight * this.zoom;
+      this.panX = Math.round((vw - scaledW) / 2);
+      this.panY = Math.round(topReserve + (availH - scaledH) / 2);
+    },
+    panToCanvasPoint(worldX, worldY, targetZoom = null) {
+      const vp = this.$refs.treeViewport;
+      if (!vp) return;
+      const z = targetZoom != null ? targetZoom : Math.max(0.82, this.zoom);
+      this.triggerSmoothTransform();
+      this.zoom = z;
+      const targetX = vp.clientWidth / 2 - worldX * z;
+      const targetY = vp.clientHeight / 2 - worldY * z;
+      this.clampPan(targetX, targetY, z);
+    },
+    panToNode(node, targetZoom = 0.96) {
+      if (!node) return;
+      this.panToCanvasPoint(node.x + node.w / 2, node.y + node.h / 2, targetZoom);
+    },
+    jumpToNextSearchMatch() {
+      if (!this.hasActiveSearch) return;
+      const matches = this.searchMatchedNodes;
+      if (matches.length === 0) {
+        myMessage.info(this.$i18n.t('m.Guide_Skill_Search_Not_Found', { kw: this.searchKeyword }));
+        return;
+      }
+      const target = matches[this.searchMatchCursor % matches.length];
+      this.searchMatchCursor = (this.searchMatchCursor + 1) % matches.length;
+      this.activeBranch = 'all';
+      this.panToNode(target, 0.96);
+    },
+    // ==================== Node & Unlock Helpers ====================
+    effectiveDoneForNode(node) {
+      const total = this.guide.doneNodeCount || 0;
+      if (!node) return total;
+      return node.visualStatus === 'done' ? Math.max(0, total - 1) : total;
+    },
+    isMinDoneMet(node) {
+      if (!node || !(node.minDoneNodes > 0)) return true;
+      return this.effectiveDoneForNode(node) >= node.minDoneNodes;
     },
     hasTemplateContent(tpl) {
       return Boolean(tpl && String(tpl).trim().length > 0);
@@ -1207,43 +1640,43 @@ export default {
     isEdgeInBranch(edge) {
       return this.branchRelatedIds.has(edge.fromId) && this.branchRelatedIds.has(edge.toId);
     },
-    isPrereqEdge(edge) {
-      return this.hoveredLocked && this.prereqTrace.edges.has(edge.key);
+    getHighlightedEdgeClass(edge) {
+      if (this.hoverRelations.childEdges.has(edge.key)) {
+        return 'is-child-edge';
+      }
+      return edge.statusClass === 'edge-done' ? 'is-ancestor-done-edge' : 'is-ancestor-edge';
     },
-    isDirectHoverEdge(edge) {
-      return (
-        this.hoveredId != null &&
-        !this.hoveredLocked &&
-        (edge.fromId === this.hoveredId || edge.toId === this.hoveredId)
-      );
-    },
-    isPrereqHighlighted(nodeId) {
-      return this.hoveredLocked && this.prereqTrace.nodes.has(nodeId);
+    getHighlightedEdgeMarker(edge) {
+      if (this.hoverRelations.childEdges.has(edge.key)) {
+        return 'url(#arrow-child)';
+      }
+      return edge.statusClass === 'edge-done' ? 'url(#arrow-done)' : 'url(#arrow-unlocked)';
     },
     selectBranch(branchKey) {
       this.activeBranch = branchKey;
       if (branchKey === 'all') return;
-      this.$nextTick(() => {
-        const viewport = this.$refs.treeViewport;
-        if (!viewport || viewport.scrollWidth <= viewport.clientWidth) return;
-        const lane = this.treeLayout.laneLabels.find((l) => l.stageKey === branchKey);
-        const firstNode = this.treeLayout.positionedNodes.find((n) => n.stageKey === branchKey);
-        const targetCenter = lane
-          ? lane.left + 96
-          : firstNode
-            ? firstNode.x + firstNode.w / 2
-            : null;
-        if (targetCenter == null) return;
-        const desiredLeft = Math.max(0, Math.round(targetCenter - viewport.clientWidth / 2));
-        if (typeof viewport.scrollTo === 'function') {
-          viewport.scrollTo({ left: desiredLeft, behavior: 'smooth' });
-        } else {
-          viewport.scrollLeft = desiredLeft;
-        }
-      });
+      const track = this.treeLayout.tracks.find((t) => t.stageKey === branchKey);
+      if (!track) return;
+      const trackNodes = this.treeLayout.positionedNodes.filter((n) => n.stageKey === branchKey);
+      const minX = trackNodes.length > 0 ? Math.min(...trackNodes.map((n) => n.x)) : 200;
+      const maxX = trackNodes.length > 0 ? Math.max(...trackNodes.map((n) => n.x + n.w)) : 800;
+      this.panToCanvasPoint((minX + maxX) / 2, track.top + track.height / 2, Math.max(0.84, this.zoom));
+    },
+    handleTrackLabelClick(stageKey) {
+      if (this.suppressNextClick) return;
+      this.selectBranch(this.activeBranch === stageKey ? 'all' : stageKey);
     },
     setHover(nodeId) {
+      if (this.isDragging) return;
       this.hoveredId = nodeId;
+    },
+    handleNodeClick(node) {
+      if (this.suppressNextClick) return;
+      this.openNodeDrawer(node);
+    },
+    handleFrontierClick(frontier) {
+      if (this.suppressNextClick) return;
+      this.openFrontierDrawer(frontier);
     },
     toggleTool(key) {
       this.openToolKey = this.openToolKey === key ? null : key;
@@ -1269,28 +1702,22 @@ export default {
     focusRecommended() {
       if (!this.recommendedNode) return;
       this.activeBranch = 'all';
-      this.$nextTick(() => {
-        const refVal = this.$refs['skillNode_' + this.recommendedNode.id];
-        const el = Array.isArray(refVal) ? refVal[0] : refVal;
-        if (el && el.scrollIntoView) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
-        }
-        myMessage.success(
-          this.$i18n.t('m.Guide_Skill_Focused_Msg', { title: this.recommendedNode.title })
-        );
-      });
+      this.panToNode(this.recommendedNode, 0.96);
+      myMessage.success(
+        this.$i18n.t('m.Guide_Skill_Focused_Msg', { title: this.recommendedNode.title })
+      );
     },
     openNodeDrawer(node) {
       if (!node) return;
       this.drawerMode = 'node';
       this.activeNodeId = node.id;
-      this.activeFrontierParentId = null;
+      this.activeFrontierStageId = null;
       this.drawerVisible = true;
     },
     openFrontierDrawer(frontier) {
       if (!frontier) return;
       this.drawerMode = 'frontier';
-      this.activeFrontierParentId = frontier.parentId;
+      this.activeFrontierStageId = frontier.stageId;
       this.activeNodeId = null;
       this.drawerVisible = true;
     },
@@ -1349,14 +1776,8 @@ export default {
       delete nextQuery.node;
       this.$router.replace({ path: this.$route.path, query: nextQuery }).catch(() => {});
       if (!targetNode) return;
+      this.panToNode(targetNode, 0.96);
       this.openNodeDrawer(targetNode);
-      this.$nextTick(() => {
-        const refVal = this.$refs['skillNode_' + targetNode.id];
-        const el = Array.isArray(refVal) ? refVal[0] : refVal;
-        if (el && el.scrollIntoView) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
-        }
-      });
     },
     goProblem(problemId, trainingId, nodeId) {
       const resolvedNodeId = nodeId != null ? nodeId : this.activeNode && this.activeNode.id;
@@ -1421,11 +1842,11 @@ export default {
 
 <style scoped>
 .guide-page {
-  max-width: 1240px;
+  max-width: 1320px;
   margin: 0 auto 36px auto;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
 }
 
 .guide-card {
@@ -1522,9 +1943,9 @@ export default {
   white-space: nowrap;
 }
 
-/* ---------------- 2. 常用速查工具（置于技能树之上，默认折叠） ---------------- */
+/* ---------------- 2. 常用速查工具 ---------------- */
 .tool-row {
-  padding: 14px 22px;
+  padding: 13px 22px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1655,10 +2076,11 @@ export default {
   line-height: 1.65;
 }
 
-/* ---------------- 3. 核心算法技能树卡片 ---------------- */
+/* ---------------- 3. RimWorld 风格横向可拖拽技能树 ---------------- */
 .tree-header {
-  padding: 14px 22px;
+  padding: 12px 20px;
   border-bottom: 1px solid #ebeef5;
+  background: #ffffff;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1666,35 +2088,15 @@ export default {
   gap: 12px;
 }
 
-.branch-pills {
+.tree-header-left {
   display: flex;
   align-items: center;
-  gap: 6px;
   flex-wrap: wrap;
+  gap: 12px;
 }
 
-.branch-pill {
-  padding: 5px 12px;
-  border-radius: 99px;
-  font-size: 12px;
-  font-weight: 500;
-  border: 1px solid #e4e7ed;
-  background: #fafbfc;
-  color: #606266;
-  cursor: pointer;
-  transition: all 0.15s;
-  outline: none;
-}
-
-.branch-pill:hover {
-  border-color: #b3d8ff;
-  color: #409eff;
-}
-
-.branch-pill.is-active {
-  background: #409eff;
-  border-color: #409eff;
-  color: #ffffff;
+.tree-search-input {
+  width: 220px;
 }
 
 .tree-legend {
@@ -1719,231 +2121,311 @@ export default {
   display: inline-block;
 }
 
+.tree-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.zoom-pct-btn {
+  min-width: 54px;
+  font-family: Consolas, Menlo, monospace;
+}
+
 .empty-wrap {
   padding: 32px 24px;
 }
 
-/* 画布容器（支持横向滚动 + 柔和点阵背景） */
+/* 可平移缩放视口 */
 .tree-viewport {
   position: relative;
-  overflow-x: auto;
-  background-color: #fafcfe;
-  background-image: radial-gradient(#dde5ef 1px, transparent 1px);
+  height: 940px;
+  overflow: hidden;
+  background-color: #f8fafd;
+  background-image: radial-gradient(#dce4ef 1px, transparent 1px);
   background-size: 20px 20px;
-  padding: 22px 24px 18px 24px;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
 }
 
-.tree-canvas {
-  position: relative;
-  margin: 0 auto;
+.tree-viewport.is-grabbing {
+  cursor: grabbing;
 }
 
-.tier-root-tag {
+.tree-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.tree-stage.is-smooth {
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 纵向时代列背景带 */
+.col-band {
+  position: absolute;
+  top: 0;
+  pointer-events: none;
+  border-right: 1px dashed rgba(203, 213, 225, 0.55);
+}
+
+.col-band.is-even {
+  background: rgba(238, 244, 252, 0.42);
+}
+
+.col-band.is-frontier {
+  background: linear-gradient(90deg, rgba(236, 245, 255, 0.32) 0%, rgba(236, 245, 255, 0) 100%);
+  border-right: none;
+}
+
+/* 顶部时代列头 */
+.tier-header {
   position: absolute;
   top: 12px;
-  left: 16px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #909399;
-  background: rgba(255, 255, 255, 0.85);
-  border: 1px solid #ebeef5;
-  padding: 3px 10px;
-  border-radius: 99px;
-  pointer-events: none;
-}
-
-.lane-backdrop {
-  position: absolute;
-  width: 210px;
-  border-radius: 12px 12px 0 0;
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.56) 0%,
-    rgba(255, 255, 255, 0.45) 72%,
-    rgba(255, 255, 255, 0) 100%
-  );
-  border: 1px solid #eaedf4;
-  border-bottom: none;
-  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 76%, transparent 100%);
-  mask-image: linear-gradient(180deg, #000 0%, #000 76%, transparent 100%);
-  pointer-events: none;
-  transition: opacity 0.2s ease, border-color 0.2s ease, background 0.2s ease;
-}
-
-.lane-backdrop.is-branch-focus {
-  background: linear-gradient(
-    180deg,
-    rgba(236, 245, 255, 0.6) 0%,
-    rgba(236, 245, 255, 0.35) 74%,
-    rgba(236, 245, 255, 0) 100%
-  );
-  border-color: #b3d8ff;
-}
-
-.lane-label {
-  position: absolute;
-  width: 192px;
+  height: 28px;
+  line-height: 26px;
   text-align: center;
   font-size: 12px;
   font-weight: 600;
   color: #495060;
-  padding: 5px 10px;
-  border-radius: 99px;
-  background: #ffffff;
-  border: 1px solid #e4e7ed;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #dfe6f0;
+  border-radius: 6px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
   pointer-events: none;
-  transition: opacity 0.2s, border-color 0.2s, color 0.2s, background-color 0.2s;
   box-sizing: border-box;
 }
 
-.lane-label.is-branch-focus {
-  border-color: #409eff;
+.tier-header.is-frontier {
+  border-style: dashed;
+  border-color: #a6c9ee;
   color: #409eff;
-  background: #ecf5ff;
+  background: rgba(244, 249, 255, 0.92);
 }
 
+/* 横向专题泳道 */
+.track-band {
+  position: absolute;
+  left: 16px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.58);
+  border: 1px solid #e6ecf4;
+  border-left-width: 3.5px;
+  box-sizing: border-box;
+  transition: opacity 0.18s ease, border-color 0.18s ease, background-color 0.18s ease;
+  pointer-events: none;
+}
+
+.track-band.is-track-focus {
+  background: rgba(244, 249, 255, 0.72);
+  border-color: #b3d8ff;
+}
+
+.track-band.is-track-dim {
+  opacity: 0.38;
+}
+
+.track-label-box {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 136px;
+  padding: 10px 12px;
+  border-right: 1px solid #e6ecf4;
+  border-radius: 4px 0 0 4px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: filter 0.15s ease;
+}
+
+.track-label-box:hover {
+  filter: brightness(0.97);
+}
+
+.track-label-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.track-label-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.track-mini-bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(144, 147, 153, 0.2);
+  overflow: hidden;
+}
+
+.track-mini-fill {
+  height: 100%;
+  border-radius: 99px;
+  transition: width 0.25s ease;
+}
+
+.track-label-stat {
+  font-size: 11px;
+  font-family: Consolas, Menlo, monospace;
+  color: #606266;
+}
+
+/* SVG 依赖连线 */
 .tree-svg {
   position: absolute;
   top: 0;
   left: 0;
-  width: 100%;
-  height: 100%;
   pointer-events: none;
+  overflow: visible;
 }
 
 .tree-edge {
   fill: none;
-  stroke-width: 2;
-  transition: stroke 0.18s ease, stroke-width 0.18s ease, opacity 0.18s ease;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: opacity 0.16s ease, stroke-width 0.16s ease, stroke 0.16s ease;
 }
 
 .tree-edge.edge-done {
   stroke: #19be6b;
-  opacity: 0.92;
+  opacity: 0.78;
 }
 
 .tree-edge.edge-unlocked {
   stroke: #409eff;
-  opacity: 0.9;
-}
-
-.tree-edge.edge-locked {
-  stroke: #cfd6e2;
-  stroke-dasharray: 5 4;
-  opacity: 0.55;
-}
-
-.tree-edge.is-branch-dim {
-  opacity: 0.14 !important;
-}
-
-.tree-edge.is-hover-edge {
-  stroke-width: 3;
-  opacity: 1 !important;
-}
-
-.tree-edge.is-prereq-edge {
-  stroke: #409eff !important;
-  stroke-dasharray: none !important;
-  stroke-width: 2.8;
-  opacity: 1 !important;
-}
-
-/* 底部延伸虚线 */
-.horizon-ray {
-  fill: none;
-  stroke-linecap: round;
-  transition: opacity 0.2s ease, stroke-width 0.2s ease;
-}
-
-.horizon-ray-main {
-  stroke-width: 1.8;
-  stroke-dasharray: 5 4;
   opacity: 0.72;
 }
 
-.horizon-ray-fan {
-  stroke-width: 1.3;
-  stroke-dasharray: 3 4;
-  opacity: 0.48;
+.tree-edge.edge-locked {
+  stroke: #c4cddb;
+  stroke-dasharray: 4 3;
+  opacity: 0.46;
 }
 
-.horizon-ray-tail {
-  stroke-width: 1.5;
-  stroke-dasharray: 3 4;
-  opacity: 0.55;
+.tree-edge.is-cross-track {
+  stroke-width: 1.4;
+  opacity: 0.28;
 }
 
-.horizon-ray.is-ray-lit {
-  opacity: 0.92;
+.tree-edge.edge-done.is-cross-track {
+  opacity: 0.42;
 }
 
-.horizon-ray.is-ray-hover {
+.tree-edge.is-branch-dim {
+  opacity: 0.08 !important;
+}
+
+.tree-edge.is-hover-dim {
+  opacity: 0.08 !important;
+}
+
+.tree-edge.is-edge-highlighted {
+  stroke-dasharray: none !important;
+  stroke-width: 2.6;
   opacity: 1 !important;
-  stroke-width: 2.3;
 }
 
-.horizon-ray.is-branch-dim {
-  opacity: 0.12 !important;
+.tree-edge.is-ancestor-edge {
+  stroke: #409eff;
 }
 
-/* 技能节点卡片 */
+.tree-edge.is-ancestor-done-edge {
+  stroke: #19be6b;
+}
+
+.tree-edge.is-child-edge {
+  stroke: #67c23a;
+}
+
+.frontier-ray {
+  fill: none;
+  stroke: #b5c6da;
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+  opacity: 0.55;
+  transition: opacity 0.16s ease, stroke 0.16s ease;
+}
+
+.frontier-ray.is-lit {
+  stroke: #73cf9e;
+  opacity: 0.8;
+}
+
+.frontier-ray.is-hover-active {
+  stroke: #409eff;
+  stroke-width: 2.2;
+  opacity: 1 !important;
+}
+
+.frontier-ray.is-branch-dim,
+.frontier-ray.is-hover-dim {
+  opacity: 0.1 !important;
+}
+
+/* RimWorld 风格紧凑科技卡片 */
 .skill-node {
   position: absolute;
   box-sizing: border-box;
   background: #ffffff;
   border: 1.5px solid #dcdfe6;
-  border-radius: 8px;
-  padding: 10px 12px;
+  border-left-width: 3.5px;
+  border-radius: 6px;
+  padding: 7px 10px;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
-  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease, opacity 0.18s ease, background-color 0.18s ease;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+  transition:
+    transform 0.14s ease,
+    box-shadow 0.14s ease,
+    border-color 0.14s ease,
+    opacity 0.16s ease,
+    background-color 0.16s ease;
   user-select: none;
 }
 
-.skill-node.is-side-node {
-  padding: 7px 11px 8px 11px;
-}
-
-.node-sub {
-  font-size: 11px;
-  color: #909399;
-  line-height: 1.2;
-  margin-top: -2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* 常态层级：已完成 & 已解锁常亮；未解锁较暗退后 */
 .skill-node.state-done {
-  border-color: #19be6b;
-  background: #f6fdf9;
-  opacity: 1;
+  border-color: #7bd6a8;
+  border-left-color: #19be6b;
+  background: #f4fcf7;
 }
 
 .skill-node.state-doing {
-  border-color: #409eff;
-  background: #f5faff;
-  opacity: 1;
+  border-color: #79bbff;
+  border-left-color: #409eff;
+  background: #f2f8ff;
 }
 
 .skill-node.state-unlocked {
-  border-color: #8cc5ff;
+  border-color: #b3d8ff;
+  border-left-color: #409eff;
   background: #ffffff;
-  opacity: 1;
 }
 
 .skill-node.state-locked {
   border-style: dashed;
+  border-left-style: solid;
   border-color: #cfd6e2;
-  background: #f3f5f8;
-  color: #909399;
-  opacity: 0.52;
+  border-left-color: #b8c2d0;
+  background: #f5f7fa;
+  opacity: 0.68;
 }
 
 .skill-node.is-recommended {
@@ -1951,81 +2433,97 @@ export default {
   box-shadow: 0 0 0 2.5px rgba(64, 158, 255, 0.22);
 }
 
-/* 仅分支筛选时淡化无关分支 */
 .skill-node.is-branch-dim {
   opacity: 0.18 !important;
 }
 
-/* 悬停到节点本身：轻微高亮（绝不压暗其他常亮节点） */
+.skill-node.is-search-dim {
+  opacity: 0.22 !important;
+}
+
+.skill-node.is-search-match {
+  opacity: 1 !important;
+  border-color: #e6a23c !important;
+  box-shadow: 0 0 0 3px rgba(230, 162, 60, 0.34);
+  z-index: 9;
+}
+
+.skill-node.is-hover-dim {
+  opacity: 0.24 !important;
+}
+
 .skill-node.is-self-hover {
   transform: translateY(-2px);
   opacity: 1 !important;
-  z-index: 12;
-  box-shadow: 0 6px 16px rgba(64, 158, 255, 0.22);
+  z-index: 14;
+  border-style: solid;
+  border-color: #409eff;
+  box-shadow: 0 6px 16px rgba(64, 158, 255, 0.24);
 }
 
 .skill-node.state-done.is-self-hover {
+  border-color: #19be6b;
   box-shadow: 0 6px 16px rgba(25, 190, 107, 0.24);
 }
 
 .skill-node.state-locked.is-self-hover {
-  border-color: #409eff;
   background: #ffffff;
 }
 
-/* 悬停到未解锁节点时，高亮其前置依赖节点 */
-.skill-node.is-prereq-highlight {
+.skill-node.is-ancestor-hi {
   opacity: 1 !important;
   border-style: solid !important;
   border-color: #409eff !important;
   background: #f2f8ff !important;
-  box-shadow: 0 0 0 3px rgba(64, 158, 255, 0.28);
-  z-index: 10;
+  box-shadow: 0 0 0 2.5px rgba(64, 158, 255, 0.24);
+  z-index: 11;
 }
 
-.skill-node.state-done.is-prereq-highlight {
+.skill-node.state-done.is-ancestor-hi {
   border-color: #19be6b !important;
-  background: #effcf4 !important;
-  box-shadow: 0 0 0 3px rgba(25, 190, 107, 0.24);
+  background: #eefbf3 !important;
+  box-shadow: 0 0 0 2.5px rgba(25, 190, 107, 0.24);
+}
+
+.skill-node.is-child-hi {
+  opacity: 1 !important;
+  border-style: solid !important;
+  border-color: #67c23a !important;
+  box-shadow: 0 0 0 2px rgba(103, 194, 58, 0.22);
+  z-index: 10;
 }
 
 .node-top {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 6px;
 }
 
 .node-name {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   color: #303133;
   line-height: 1.3;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  white-space: nowrap;
   overflow: hidden;
-  word-break: break-word;
-}
-
-.skill-node.is-side-node .node-name {
-  -webkit-line-clamp: 1;
+  text-overflow: ellipsis;
 }
 
 .skill-node.state-locked .node-name {
-  color: #7f8795;
+  color: #707885;
   font-weight: 500;
 }
 
 .node-status-icon {
-  width: 18px;
-  height: 18px;
+  width: 17px;
+  height: 17px;
   border-radius: 50%;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
 }
 
@@ -2046,20 +2544,20 @@ export default {
 }
 
 .icon-locked {
-  background: #f4f4f5;
-  color: #c0c4cc;
-  font-size: 10px;
+  background: #eef1f6;
+  color: #a8b2c0;
+  font-size: 9.5px;
 }
 
 .node-bottom {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
 }
 
 .node-mini-bar {
   flex: 1;
-  height: 5px;
+  height: 4px;
   border-radius: 99px;
   background: #ebeef5;
   overflow: hidden;
@@ -2083,13 +2581,28 @@ export default {
   white-space: nowrap;
 }
 
+.node-gate-pill {
+  font-size: 10.5px;
+  padding: 0 5px;
+  line-height: 16px;
+  border-radius: 4px;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.node-gate-pill.is-unmet {
+  background: #fdf6ec;
+  border: 1px solid #f5dab1;
+  color: #cf8c25;
+}
+
 .node-float-badge {
   position: absolute;
-  top: -10px;
-  right: 10px;
-  font-size: 11px;
+  top: -9px;
+  right: 8px;
+  font-size: 10.5px;
   font-weight: 600;
-  padding: 1px 7px;
+  padding: 0 6px;
   border-radius: 99px;
   line-height: 16px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
@@ -2105,19 +2618,19 @@ export default {
   color: #ffffff;
 }
 
-/* 底部虚线钩边延伸节点 */
+/* 最右侧进阶延伸卡片 */
 .frontier-node {
   position: absolute;
   box-sizing: border-box;
-  padding: 9px 12px;
-  border-radius: 8px;
+  padding: 8px 11px;
+  border-radius: 6px;
   border: 1.5px dashed #b9cde2;
-  background: rgba(255, 255, 255, 0.74);
+  background: rgba(255, 255, 255, 0.78);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   cursor: pointer;
-  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.18s ease, background-color 0.18s ease;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.16s ease;
   user-select: none;
 }
 
@@ -2130,17 +2643,12 @@ export default {
 
 .frontier-node.is-parent-done {
   border-color: #7bd6a8;
-  background: rgba(246, 253, 249, 0.85);
+  background: rgba(244, 252, 247, 0.88);
 }
 
-.frontier-node.is-parent-done:hover {
-  border-color: #19be6b;
-  background: #f6fdf9;
-  box-shadow: 0 5px 14px rgba(25, 190, 107, 0.16);
-}
-
-.frontier-node.is-branch-dim {
-  opacity: 0.18 !important;
+.frontier-node.is-branch-dim,
+.frontier-node.is-hover-dim {
+  opacity: 0.2 !important;
 }
 
 .frontier-top {
@@ -2151,54 +2659,192 @@ export default {
 }
 
 .frontier-primary {
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 600;
   color: #495060;
-  line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.frontier-node:hover .frontier-primary {
-  color: #409eff;
-}
-
-.frontier-node.is-parent-done:hover .frontier-primary {
-  color: #19be6b;
-}
-
 .frontier-more-icon {
-  width: 18px;
-  height: 18px;
+  width: 17px;
+  height: 17px;
   border-radius: 50%;
   border: 1px dashed #c0cedd;
   color: #909399;
-  font-size: 11px;
-  line-height: 1;
+  font-size: 10.5px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 
-.frontier-node.is-parent-done .frontier-more-icon {
-  border-color: #7bd6a8;
-  color: #19be6b;
-}
-
-.frontier-node:hover .frontier-more-icon {
-  border-color: #409eff;
-  color: #409eff;
-}
-
 .frontier-secondary {
-  font-size: 11.5px;
+  font-size: 11px;
   color: #909399;
-  line-height: 1.35;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 缩放比例 < 70% 语义降噪模式：隐藏进度条，放大知识点标题提升小比例可读性 */
+.tree-stage.is-compact-zoom .skill-node {
+  justify-content: center;
+  padding: 4px 8px;
+}
+
+.tree-stage.is-compact-zoom .skill-node .node-bottom {
+  display: none;
+}
+
+.tree-stage.is-compact-zoom .skill-node .node-top {
+  align-items: center;
+  gap: 5px;
+}
+
+.tree-stage.is-compact-zoom .skill-node .node-name {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.22;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.tree-stage.is-compact-zoom .skill-node .node-status-icon {
+  width: 20px;
+  height: 20px;
+  font-size: 12px;
+}
+
+.tree-stage.is-compact-zoom .node-float-badge {
+  font-size: 12px;
+  padding: 1px 8px;
+  top: -11px;
+}
+
+.tree-stage.is-compact-zoom .frontier-node {
+  justify-content: center;
+  padding: 4px 8px;
+}
+
+.tree-stage.is-compact-zoom .frontier-secondary {
+  display: none;
+}
+
+.tree-stage.is-compact-zoom .frontier-primary {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.22;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tree-stage.is-compact-zoom .track-label-title {
+  font-size: 17px;
+  line-height: 1.25;
+}
+
+.tree-stage.is-compact-zoom .track-label-progress {
+  display: none;
+}
+
+.tree-stage.is-compact-zoom .tier-header {
+  font-size: 15px;
+}
+
+/* 左下角 RimWorld 风格实时悬停情报条 */
+.hover-hud {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  max-width: min(640px, calc(100% - 32px));
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid #d9e6f5;
+  border-radius: 8px;
+  padding: 10px 14px;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.1);
+  pointer-events: none;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hover-hud-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hover-hud-track {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 4px;
+}
+
+.hover-hud-title {
+  font-size: 13.5px;
+  color: #303133;
+}
+
+.hover-hud-brief {
+  font-size: 12px;
+  color: #606266;
+}
+
+.hover-hud-meta {
+  font-size: 12px;
+  color: #606266;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hud-rel-item {
+  color: #409eff;
+}
+
+.hud-rel-item.is-done {
+  color: #19be6b;
+}
+
+.hud-gate {
+  color: #cf8c25;
+  font-weight: 500;
+}
+
+.hud-gate.is-met {
+  color: #19be6b;
+}
+
+.hud-child-item {
+  color: #67c23a;
+}
+
+/* 右下角画布操作提示 */
+.viewport-hint {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid #e4e7ed;
+  font-size: 11.5px;
+  color: #909399;
+  pointer-events: none;
+  z-index: 20;
 }
 
 /* ---------------- 4. 节点 & 进阶延伸抽屉 ---------------- */
@@ -2291,6 +2937,24 @@ export default {
 .root-prereq-ok {
   color: #19be6b;
   font-weight: 500;
+}
+
+.gate-status-badge {
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-weight: 500;
+}
+
+.gate-status-badge.is-met {
+  background: #f0f9eb;
+  border: 1px solid #b7ebcf;
+  color: #19be6b;
+}
+
+.gate-status-badge.is-unmet {
+  background: #fdf6ec;
+  border: 1px solid #f5dab1;
+  color: #cf8c25;
 }
 
 .chain-chip {
@@ -2559,6 +3223,15 @@ export default {
   }
   .rules-grid {
     grid-template-columns: 1fr;
+  }
+  .tree-viewport {
+    height: 620px;
+  }
+  .tree-search-input {
+    width: 100%;
+  }
+  .viewport-hint {
+    display: none;
   }
 }
 </style>

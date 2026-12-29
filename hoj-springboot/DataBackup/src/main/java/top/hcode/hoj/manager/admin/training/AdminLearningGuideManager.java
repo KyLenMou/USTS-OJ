@@ -194,6 +194,7 @@ public class AdminLearningGuideManager {
                 .set("problem_ids", node.getProblemIds())
                 .set("tag_ids", node.getTagIds())
                 .set("prerequisite_ids", node.getPrerequisiteIds())
+                .set("min_done_nodes", node.getMinDoneNodes())
                 .set("objectives", node.getObjectives())
                 .set("template_cpp", node.getTemplateCpp())
                 .set("template_python", node.getTemplatePython())
@@ -305,6 +306,9 @@ public class AdminLearningGuideManager {
         }
         if (node.getTagMasteryTarget() != null && node.getTagMasteryTarget() < 0) {
             throw new StatusFailException("标签掌握题数不能为负数");
+        }
+        if (node.getMinDoneNodes() != null && node.getMinDoneNodes() < 0) {
+            throw new StatusFailException("解锁所需已完成节点数不能为负数");
         }
 
         // 规范化题号与标签列表并校验长度与公开存在性
@@ -566,6 +570,9 @@ public class AdminLearningGuideManager {
         }
         if (node.getTagMasteryTarget() == null) {
             node.setTagMasteryTarget(5);
+        }
+        if (node.getMinDoneNodes() == null) {
+            node.setMinDoneNodes(0);
         }
         if (node.getSortOrder() == null) {
             node.setSortOrder(0);

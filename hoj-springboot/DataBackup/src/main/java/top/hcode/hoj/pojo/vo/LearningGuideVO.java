@@ -74,6 +74,7 @@ public class LearningGuideVO implements Serializable {
         private String problemIds;
         private String tagIds;
         private List<Long> prerequisiteIds = new ArrayList<>();
+        private Integer minDoneNodes;
         private List<String> objectives = new ArrayList<>();
         private String templateCpp;
         private String templatePython;

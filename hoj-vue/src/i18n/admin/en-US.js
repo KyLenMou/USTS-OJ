@@ -530,6 +530,8 @@ export const m = {
   Admin_Guide_Bind_Tags_Ph: 'For cross-site tag mastery & weak-topic hints',
   Admin_Guide_Prereq_Nodes: 'Prerequisites',
   Admin_Guide_Prereq_Nodes_Ph: 'Optional: prerequisite nodes (cycles blocked)',
+  Admin_Guide_Min_Done_Nodes: 'Min Lit Nodes',
+  Admin_Guide_Min_Done_Badge: '≥ {count} lit nodes',
   Admin_Guide_Pass_Threshold: 'Pass Threshold (%)',
   Admin_Guide_Tag_Mastery: 'Tag Mastery Count',
   Admin_Guide_Zero_Disable: '0 to disable',

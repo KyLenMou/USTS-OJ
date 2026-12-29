@@ -580,4 +580,74 @@ class LearningGuideManagerTest {
             assertTrue(sql.contains("pid in"), "分批查询应始终携带 pid IN 条件，避免退化为全库 problem_tag 拉取");
         }
     }
+
+    @Test
+    void minDoneNodesUnlockGateWorksStandaloneAndCombinedWithPrerequisites() throws StatusFailException {
+        LearningStage basics = new LearningStage().setId(1L).setCode("basics").setTitle("编程根基").setSortOrder(1).setStatus(true);
+        LearningStage thinking = new LearningStage().setId(2L).setCode("thinking").setTitle("算法思维").setSortOrder(2).setStatus(true);
+
+        // n1: root, done; n2: root, todo; n3: no prereqs, requires minDoneNodes=2 (locked at 1, unlocked at 2);
+        // n4: prereq n1 + minDoneNodes=1 (unlocked at 1 because n1 is done);
+        // n5: prereq n1 + minDoneNodes=2 (locked at 1 despite n1 done, because total done < 2)
+        LearningNode n1 = new LearningNode().setId(101L).setStageId(1L).setTitle("标准 I/O")
+                .setProblemIds("1001").setPassThreshold(100).setTagMasteryTarget(0).setMinDoneNodes(0).setSortOrder(1).setStatus(true);
+        LearningNode n2 = new LearningNode().setId(102L).setStageId(1L).setTitle("循环模拟")
+                .setProblemIds("1002").setPassThreshold(100).setTagMasteryTarget(0).setMinDoneNodes(0).setSortOrder(2).setStatus(true);
+        LearningNode n3 = new LearningNode().setId(201L).setStageId(2L).setTitle("思维构造与不变量")
+                .setTagIds("20").setPassThreshold(67).setTagMasteryTarget(3).setMinDoneNodes(2).setSortOrder(1).setStatus(true);
+        LearningNode n4 = new LearningNode().setId(202L).setStageId(2L).setTitle("贪心策略")
+                .setPrerequisiteIds("101").setProblemIds("2001").setPassThreshold(100).setTagMasteryTarget(0).setMinDoneNodes(1).setSortOrder(2).setStatus(true);
+        LearningNode n5 = new LearningNode().setId(203L).setStageId(2L).setTitle("博弈论基础")
+                .setPrerequisiteIds("101").setProblemIds("2002").setPassThreshold(100).setTagMasteryTarget(0).setMinDoneNodes(2).setSortOrder(3).setStatus(true);
+
+        when(stageService.list(any())).thenReturn(Arrays.asList(basics, thinking));
+        when(nodeService.list(any())).thenReturn(Arrays.asList(n1, n2, n3, n4, n5));
+        when(trainingService.list(any())).thenReturn(Collections.emptyList());
+        when(problemService.list(any())).thenReturn(Arrays.asList(p1001, p1002, p2001, p2002));
+        when(judgeService.list(any())).thenReturn(Collections.emptyList());
+        when(problemTagService.list(any())).thenReturn(Collections.singletonList(
+                new ProblemTag().setPid(9099L).setTid(20L)
+        ));
+
+        // 场景 1：仅完成 1 个节点 (n1)，另有 1 道 tag=20 偶然 AC
+        when(acService.list(any())).thenReturn(Arrays.asList(
+                new UserAcproblem().setUid("u9").setPid(1001L),
+                new UserAcproblem().setUid("u9").setPid(9099L)
+        ));
+        LearningGuideVO vo1 = manager.getLearningGuide("u9", "grace");
+        LearningGuideVO.NodeVO n3v1 = vo1.getStages().get(1).getNodes().get(0);
+        LearningGuideVO.NodeVO n4v1 = vo1.getStages().get(1).getNodes().get(1);
+        LearningGuideVO.NodeVO n5v1 = vo1.getStages().get(1).getNodes().get(2);
+
+        assertEquals(1, vo1.getDoneNodeCount());
+        assertEquals(2, n3v1.getMinDoneNodes());
+        assertFalse(n3v1.getUnlocked(), "无前置但未达 minDoneNodes=2 门槛时应保持锁定");
+        assertEquals("todo", n3v1.getUserStatus(), "未达完成节点数门槛时，纯标签偶然 AC 不应提前进入 doing");
+        assertTrue(n4v1.getUnlocked(), "前置 n1 已完成且已完成节点数 >= 1，应解锁");
+        assertFalse(n5v1.getUnlocked(), "前置 n1 已完成但总完成节点数不足 2，应保持锁定");
+
+        // 场景 2：完成 2 个节点 (n1 + n2)，n3 与 n5 全部解锁，n3 因已有标签 AC 自动进入 doing
+        when(acService.list(any())).thenReturn(Arrays.asList(
+                new UserAcproblem().setUid("u9").setPid(1001L),
+                new UserAcproblem().setUid("u9").setPid(1002L),
+                new UserAcproblem().setUid("u9").setPid(9099L)
+        ));
+        LearningGuideVO vo2 = manager.getLearningGuide("u9", "grace");
+        LearningGuideVO.NodeVO n3v2 = vo2.getStages().get(1).getNodes().get(0);
+        LearningGuideVO.NodeVO n5v2 = vo2.getStages().get(1).getNodes().get(2);
+
+        assertEquals(2, vo2.getDoneNodeCount());
+        assertTrue(n3v2.getUnlocked());
+        assertEquals("doing", n3v2.getUserStatus());
+        assertTrue(n5v2.getUnlocked());
+
+        // 后台校验：拒绝负数 minDoneNodes，允许 0 与正数
+        when(stageService.getById(1L)).thenReturn(basics);
+        assertThrows(StatusFailException.class, () -> adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("非法门槛").setMinDoneNodes(-1)));
+        when(nodeService.save(any())).thenReturn(true);
+        LearningNode validNode = adminManager.addNode(
+                new LearningNode().setStageId(1L).setTitle("合法门槛").setMinDoneNodes(12));
+        assertEquals(12, validNode.getMinDoneNodes());
+    }
 }
