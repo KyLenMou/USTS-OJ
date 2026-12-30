@@ -495,7 +495,7 @@ export const m = {
   Admin_Guide_No_Prereq: '无（起点）',
   Admin_Guide_Threshold_Unit: '{pct}% / {cnt} 题',
   Admin_Guide_Stage_Code: '分支/阶段编号',
-  Admin_Guide_Stage_Code_Ph: '例如 root / thinking / ds / graph / dp / math',
+  Admin_Guide_Stage_Code_Ph: '例如 basics / thinking / ds / graph / search / dp / math / string',
   Admin_Guide_Stage_Title: '阶段标题',
   Admin_Guide_Stage_Title_Ph: '例如 🌱 基础根基 或 ⚡ 算法思维',
   Admin_Guide_Stage_Sub: '阶段简介',

@@ -497,7 +497,7 @@ export const m = {
   Admin_Guide_No_Prereq: 'None (Root)',
   Admin_Guide_Threshold_Unit: '{pct}% / {cnt} AC',
   Admin_Guide_Stage_Code: 'Branch / Stage Code',
-  Admin_Guide_Stage_Code_Ph: 'e.g. root / thinking / ds / graph / dp / math',
+  Admin_Guide_Stage_Code_Ph: 'e.g. basics / thinking / ds / graph / search / dp / math / string',
   Admin_Guide_Stage_Title: 'Stage Title',
   Admin_Guide_Stage_Title_Ph: 'e.g. 🌱 Foundations or ⚡ Thinking',
   Admin_Guide_Stage_Sub: 'Subtitle',
