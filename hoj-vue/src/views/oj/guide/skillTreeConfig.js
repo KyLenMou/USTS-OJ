@@ -271,7 +271,7 @@ export function getFrontierForStage(stage, isEnglish) {
 }
 
 export function getNodeVisualStatus(node, doneNodeIdSet, doneNodeCount = 0) {
-  if (!node) return 'locked';
+  if (!node || node.unlocked === false) return 'locked';
   if (node.userStatus === 'done') return 'done';
   if (node.userStatus === 'doing') return 'doing';
   if (typeof node.unlocked === 'boolean') {

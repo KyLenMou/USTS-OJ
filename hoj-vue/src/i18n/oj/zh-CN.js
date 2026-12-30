@@ -861,7 +861,7 @@ export const m = {
   Guide_Skill_Status_Doing: '学习中',
   Guide_Skill_Status_Unlocked: '已解锁 · 可开始',
   Guide_Skill_Status_Locked: '前置未满（可提前挑战）',
-  Guide_Skill_Chain_Done: '✓ 该技能已点亮，下游分支已为你解锁',
+  Guide_Skill_Chain_Done: '✓ 该技能已点亮',
   Guide_Skill_Chain_Need: '再通过 {rem} 题即可点亮本技能（当前 {ac}/{need} 过关门槛）',
   Guide_Skill_Chain_Tag_Need: '全站关联标签已 AC {ac}/{target} 题',
   Guide_Skill_Chain_No_Prereq: '无（起点技能）',

@@ -1168,7 +1168,6 @@ export default {
       return (
         this.treeLayout.positionedNodes.find((n) => n.visualStatus === 'doing') ||
         this.treeLayout.positionedNodes.find((n) => n.visualStatus === 'unlocked') ||
-        this.treeLayout.positionedNodes[0] ||
         null
       );
     },
@@ -1293,6 +1292,9 @@ export default {
       if (!node) return '';
       if (node.visualStatus === 'done') {
         return this.$i18n.t('m.Guide_Skill_Chain_Done');
+      }
+      if (node.visualStatus === 'locked') {
+        return this.$i18n.t('m.Guide_Skill_Status_Locked');
       }
       if (node.totalCount > 0) {
         const need = this.getRequiredCount(node);

@@ -33,6 +33,8 @@ import java.util.stream.Collectors;
 @Component
 public class LearningGuideManager {
 
+    private static final String PUBLIC_PROBLEM_IDS =
+            "SELECT id FROM problem WHERE auth = 1 AND (is_group = 0 OR is_group IS NULL)";
     private static final int DEFAULT_PASS_THRESHOLD = 75;
     private static final long WEAK_TAG_WINDOW_MS = 30L * 24 * 3600 * 1000;
     private static final int WEAK_TAG_FAIL_THRESHOLD = 2;
@@ -169,8 +171,7 @@ public class LearningGuideManager {
         }
 
         List<LearningGuideVO.StageVO> stageVOs = new ArrayList<>();
-        Set<Long> doneNodeIds = new HashSet<>();
-        int doneNodeCount = 0;
+        Set<Long> passedNodeIds = new HashSet<>();
         int totalNodeCount = 0;
 
         for (LearningStage stage : stages) {
@@ -244,20 +245,11 @@ public class LearningGuideManager {
                 boolean clearedByTags = effectiveTagTarget > 0 && tagAcCount >= effectiveTagTarget;
                 boolean masteredByTags = clearedByTags && !clearedByProblems;
 
-                String nodeStatus;
                 if (clearedByProblems || clearedByTags) {
-                    nodeStatus = "done";
-                    doneNodeCount++;
-                    if (node.getId() != null) {
-                        doneNodeIds.add(node.getId());
-                    }
-                } else if (nodeAc > 0 || nodeAttempted) {
-                    nodeStatus = "doing";
-                } else {
-                    nodeStatus = "todo";
+                    passedNodeIds.add(node.getId());
                 }
-
-                boolean weakHint = !"done".equals(nodeStatus) && recentTagFails >= WEAK_TAG_FAIL_THRESHOLD;
+                boolean started = nodeAc > 0 || nodeAttempted
+                        || (nodeTotal == 0 && effectiveTagTarget > 0 && tagAcCount > 0);
 
                 Long validNodeTrainingId = (node.getTrainingId() != null && resolvedData.validTrainingIds.contains(node.getTrainingId()))
                         ? node.getTrainingId() : null;
@@ -276,7 +268,10 @@ public class LearningGuideManager {
                         .setDifficulty(node.getDifficulty())
                         .setEstHours(node.getEstHours())
                         .setTrainingId(validNodeTrainingId)
-                        .setProblemIds(node.getProblemIds())
+                        .setProblemIds(problemItems.stream()
+                                .filter(item -> item.getTrainingId() == null)
+                                .map(LearningGuideVO.ProblemItemVO::getProblemId)
+                                .collect(Collectors.joining(",")))
                         .setTagIds(node.getTagIds())
                         .setPrerequisiteIds(visiblePrereqIds)
                         .setMinDoneNodes(minDoneNodes)
@@ -294,9 +289,9 @@ public class LearningGuideManager {
                         .setRequiredCount(requiredCount)
                         .setTagAcCount(tagAcCount)
                         .setProgress(progress)
-                        .setUserStatus(nodeStatus)
+                        .setUserStatus(started ? "doing" : "todo")
                         .setMasteredByTags(masteredByTags)
-                        .setWeakHint(weakHint)
+                        .setWeakHint(recentTagFails >= WEAK_TAG_FAIL_THRESHOLD)
                         .setProblems(problemItems));
             }
 
@@ -310,36 +305,9 @@ public class LearningGuideManager {
                     .setNodes(nodeVOs));
         }
 
-        // 基于全图已完成节点集合与已完成节点总数门槛计算每个节点的解锁状态（支持跨分支依赖 + 完成节点数解锁）
-        for (LearningGuideVO.StageVO stageVO : stageVOs) {
-            for (LearningGuideVO.NodeVO nodeVO : stageVO.getNodes()) {
-                boolean prereqsMet = true;
-                for (Long preId : nodeVO.getPrerequisiteIds()) {
-                    if (!doneNodeIds.contains(preId)) {
-                        prereqsMet = false;
-                        break;
-                    }
-                }
-                int minDone = nodeVO.getMinDoneNodes() != null ? nodeVO.getMinDoneNodes() : 0;
-                int otherDoneCount = "done".equals(nodeVO.getUserStatus())
-                        ? Math.max(0, doneNodeCount - 1)
-                        : doneNodeCount;
-                boolean unlocked = prereqsMet && otherDoneCount >= minDone;
-                nodeVO.setUnlocked(unlocked);
-                // 纯标签折算节点仅在开启了有效标签阈值、前置与完成节点数均已解锁且已有同标签 AC 时进入学习中，
-                // 避免标签折算关闭 (target=0) 或全站偶然过题让未解锁高阶节点越级进入学习中
-                if ("todo".equals(nodeVO.getUserStatus())
-                        && unlocked
-                        && nodeVO.getTotalCount() == 0
-                        && nodeVO.getRequiredCount() > 0
-                        && nodeVO.getTagAcCount() != null
-                        && nodeVO.getTagAcCount() > 0) {
-                    nodeVO.setUserStatus("doing");
-                }
-            }
-        }
+        int doneNodeCount = resolveUnlocks(stageVOs, passedNodeIds);
 
-        // 计算技能树 DAG 推荐节点与下一步行动（已解锁节点优先，已绑定任务节点优先于待绑题空节点）
+        // 只推荐已解锁且未完成的节点，优先继续练习已尝试的题目。
         LearningGuideVO.NextActionVO nextAction = null;
         LearningGuideVO.StageVO lastNonEmptyStage = null;
         LearningGuideVO.StageVO recStage = null;
@@ -350,7 +318,7 @@ public class LearningGuideManager {
             if (!stageVO.getNodes().isEmpty()) {
                 lastNonEmptyStage = stageVO;
                 for (LearningGuideVO.NodeVO nodeVO : stageVO.getNodes()) {
-                    if ("done".equals(nodeVO.getUserStatus())) {
+                    if ("done".equals(nodeVO.getUserStatus()) || !nodeVO.getUnlocked()) {
                         continue;
                     }
                     int priority = recommendPriority(nodeVO);
@@ -365,7 +333,7 @@ public class LearningGuideManager {
 
         if (recStage != null && recNode != null) {
             nextAction = buildNextAction(recStage, recNode);
-        } else if (lastNonEmptyStage != null) {
+        } else if (lastNonEmptyStage != null && doneNodeCount == totalNodeCount) {
             nextAction = new LearningGuideVO.NextActionVO()
                     .setStageId(lastNonEmptyStage.getId())
                     .setStageCode(lastNonEmptyStage.getCode())
@@ -390,33 +358,44 @@ public class LearningGuideManager {
                 .setStages(stageVOs);
     }
 
+    // 历史 AC 只表示任务达标。按解锁顺序逐轮点亮，避免后置节点互相凑足完成数。
+    private static int resolveUnlocks(List<LearningGuideVO.StageVO> stages, Set<Long> passedNodeIds) {
+        List<LearningGuideVO.NodeVO> nodes = stages.stream()
+                .flatMap(stage -> stage.getNodes().stream()).collect(Collectors.toList());
+        Set<Long> done = new HashSet<>();
+        boolean changed;
+        do {
+            changed = false;
+            for (LearningGuideVO.NodeVO node : nodes) {
+                if (Boolean.TRUE.equals(node.getUnlocked())) {
+                    continue;
+                }
+                boolean unlocked = done.size() >= node.getMinDoneNodes()
+                        && done.containsAll(node.getPrerequisiteIds());
+                node.setUnlocked(unlocked);
+                if (unlocked && passedNodeIds.contains(node.getId())) {
+                    node.setUserStatus("done").setWeakHint(false);
+                    if (node.getMasteredByTags()) {
+                        node.setProgress(100);
+                    }
+                    done.add(node.getId());
+                    changed = true;
+                }
+            }
+        } while (changed);
+        for (LearningGuideVO.NodeVO node : nodes) {
+            if (!node.getUnlocked()) {
+                node.setUserStatus("todo").setMasteredByTags(false);
+            }
+        }
+        return done.size();
+    }
+
     private static int recommendPriority(LearningGuideVO.NodeVO nodeVO) {
-        boolean unlocked = Boolean.TRUE.equals(nodeVO.getUnlocked());
-        boolean doing = "doing".equals(nodeVO.getUserStatus());
-        boolean attempted = hasAttemptedProblem(nodeVO);
-        boolean actionable = nodeVO.getRequiredCount() != null && nodeVO.getRequiredCount() > 0;
-        if (unlocked && doing && attempted) {
-            return 1;
+        if ("doing".equals(nodeVO.getUserStatus())) {
+            return hasAttemptedProblem(nodeVO) ? 1 : 2;
         }
-        if (unlocked && doing) {
-            return 2;
-        }
-        if (unlocked && actionable) {
-            return 3;
-        }
-        if (doing && attempted) {
-            return 4;
-        }
-        if (doing) {
-            return 5;
-        }
-        if (unlocked) {
-            return 6;
-        }
-        if (actionable) {
-            return 7;
-        }
-        return 8;
+        return nodeVO.getRequiredCount() > 0 ? 3 : 4;
     }
 
     private static List<Long> resolveVisiblePrerequisites(Long selfId,
@@ -634,6 +613,7 @@ public class LearningGuideManager {
         List<UserAcproblem> acList = userAcproblemEntityService.list(
                 new QueryWrapper<UserAcproblem>()
                         .select("DISTINCT pid")
+                        .inSql("pid", PUBLIC_PROBLEM_IDS)
                         .eq("uid", uid)
         );
         if (CollectionUtils.isEmpty(acList)) {
@@ -710,6 +690,7 @@ public class LearningGuideManager {
         List<Judge> failedJudges = judgeEntityService.list(
                 new QueryWrapper<Judge>()
                         .select("pid")
+                        .inSql("pid", PUBLIC_PROBLEM_IDS)
                         .eq("uid", uid)
                         .eq("cid", 0)
                         .isNull("gid")

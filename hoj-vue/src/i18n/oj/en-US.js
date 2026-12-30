@@ -858,7 +858,7 @@ export const m = {
   Guide_Skill_Status_Doing: 'Learning',
   Guide_Skill_Status_Unlocked: 'Unlocked · Ready',
   Guide_Skill_Status_Locked: 'Prerequisites Unmet (Can Try Early)',
-  Guide_Skill_Chain_Done: '✓ Skill lit — downstream skills are unlocked',
+  Guide_Skill_Chain_Done: '✓ Skill completed',
   Guide_Skill_Chain_Need: 'Solve {rem} more problem(s) to light this skill ({ac}/{need} threshold)',
   Guide_Skill_Chain_Tag_Need: 'Solved {ac}/{target} across linked tags',
   Guide_Skill_Chain_No_Prereq: 'None (Root skill)',

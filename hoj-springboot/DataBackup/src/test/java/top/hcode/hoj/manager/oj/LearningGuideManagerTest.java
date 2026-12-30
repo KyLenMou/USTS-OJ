@@ -118,6 +118,71 @@ class LearningGuideManagerTest {
     }
 
     @Test
+    void lockedAcDoesNotUnlockDescendantsUntilPrerequisiteAndCountAreMet() {
+        node2.setPrerequisiteIds("11").setMinDoneNodes(1);
+        LearningNode last = new LearningNode().setId(13L).setTitle("C").setStageId(2L)
+                .setPrerequisiteIds("12").setMinDoneNodes(2).setProblemIds("1001").setStatus(true);
+        // 后置节点排在前面，验证跨阶段解锁不受展示顺序影响。
+        when(stageService.list(any())).thenReturn(Arrays.asList(stage2, stage1));
+        when(nodeService.list(any())).thenReturn(Arrays.asList(last, node2, node1));
+        when(problemService.list(any())).thenReturn(Arrays.asList(p1001, p1002, p2001, p2002));
+        List<UserAcproblem> solved = new ArrayList<>(Arrays.asList(
+                new UserAcproblem().setPid(2001L), new UserAcproblem().setPid(2002L)));
+        when(acService.list(any())).thenReturn(solved);
+
+        LearningGuideVO before = manager.getLearningGuide("u", "student");
+        LearningGuideVO.NodeVO locked = before.getStages().get(0).getNodes().get(1);
+        assertEquals(2, locked.getAcCount());
+        assertFalse(locked.getUnlocked());
+        assertEquals("todo", locked.getUserStatus());
+        assertFalse(before.getStages().get(0).getNodes().get(0).getUnlocked());
+        assertEquals(0, before.getDoneNodeCount());
+        assertEquals(11L, before.getNextAction().getNodeId());
+
+        solved.add(new UserAcproblem().setPid(1001L));
+        solved.add(new UserAcproblem().setPid(1002L));
+        LearningGuideVO after = manager.getLearningGuide("u", "student");
+        assertEquals(3, after.getDoneNodeCount());
+        assertEquals("all_done", after.getNextAction().getReason());
+    }
+
+    @Test
+    void nodesCannotUnlockOneAnotherWithUnmetCountGates() {
+        node1.setMinDoneNodes(1);
+        node2.setMinDoneNodes(1).setTagMasteryTarget(1);
+        when(acService.list(any())).thenReturn(Arrays.asList(
+                new UserAcproblem().setPid(1001L), new UserAcproblem().setPid(1002L)));
+        when(problemTagService.list(any())).thenReturn(Collections.singletonList(
+                new ProblemTag().setPid(1001L).setTid(20L)));
+        LearningGuideVO guide = manager.getLearningGuide("u", "student");
+        assertEquals(0, guide.getDoneNodeCount());
+        assertNull(guide.getNextAction().getNodeId());
+        assertNotEquals("all_done", guide.getNextAction().getReason());
+        assertFalse(guide.getStages().get(1).getNodes().get(0).getMasteredByTags());
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void publicGuideFiltersWithdrawnProblemsFromIdsAndHistoryQueries() {
+        p2001.setAuth(2);
+        p2002.setIsGroup(true);
+        LearningGuideVO guide = manager.getLearningGuide("u", "student");
+        LearningGuideVO.NodeVO node = guide.getStages().get(1).getNodes().get(0);
+        assertTrue(node.getProblems().isEmpty());
+        assertEquals("", node.getProblemIds());
+
+        ArgumentCaptor<QueryWrapper> ac = ArgumentCaptor.forClass(QueryWrapper.class);
+        ArgumentCaptor<QueryWrapper> judge = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(acService).list(ac.capture());
+        verify(judgeService, times(2)).list(judge.capture());
+        for (QueryWrapper query : Arrays.asList(ac.getValue(), judge.getAllValues().get(1))) {
+            String sql = query.getSqlSegment().toLowerCase(Locale.ROOT);
+            assertTrue(sql.contains("pid in (select id from problem where auth = 1"));
+            assertTrue(sql.contains("is_group = 0 or is_group is null"));
+        }
+    }
+
+    @Test
     void guestGetsStagesWithZeroProgressAndNextAction() {
         LearningGuideVO vo = manager.getLearningGuide(null, null);
         assertFalse(vo.getAuthenticated());
@@ -180,6 +245,7 @@ class LearningGuideManagerTest {
 
         assertEquals("done", n1.getUserStatus());
         assertTrue(n1.getMasteredByTags());
+        assertEquals(100, n1.getProgress());
         assertEquals(3, n1.getTagAcCount());
         assertTrue(n2.getWeakHint());
         assertEquals(2L, vo.getNextAction().getStageId());

@@ -22,6 +22,9 @@
           >
             {{ guideJustLit ? $t('m.Guide_Bar_Just_Lit') : $t('m.Guide_Bar_Lit') }}
           </el-tag>
+          <el-tag v-else-if="guideContextNode.unlocked === false" size="mini" type="info">
+            {{ $t('m.Guide_Skill_Status_Locked') }}
+          </el-tag>
           <el-tag v-else-if="guideRequiredCount > 0" size="mini" effect="plain">
             {{
               $t('m.Guide_Bar_Progress', {
@@ -960,6 +963,9 @@ export default {
       tabSize: 4,
       height: 550,
       submissionId: "",
+      problemRequestId: 0,
+      submissionVersion: 0,
+      refreshStatus: null,
       submitted: false,
       submitDisabled: false,
       submitPwdVisible: false,
@@ -1071,6 +1077,7 @@ export default {
       }
     },
     getMySubmission() {
+      const requestId = this.problemRequestId;
       let params = {
         onlyMine: true,
         currentPage: this.mySubmission_currentPage,
@@ -1093,19 +1100,15 @@ export default {
         : "getSubmissionList";
       this.loadingTable = true;
       api[func](this.mySubmission_limit, utils.filterEmptyValue(params))
-        .then(
-          (res) => {
-            let data = res.data.data;
-            this.mySubmissions = data.records;
-            this.mySubmission_total = data.total;
-            this.loadingTable = false;
-          },
-          (err) => {
-            this.loadingTable = false;
-          }
-        )
-        .catch(() => {
+        .then((res) => {
+          if (requestId !== this.problemRequestId) return;
+          const data = res.data.data;
+          this.mySubmissions = data.records;
+          this.mySubmission_total = data.total;
           this.loadingTable = false;
+        })
+        .catch(() => {
+          if (requestId === this.problemRequestId) this.loadingTable = false;
         });
     },
     getStatusColor(status) {
@@ -1340,6 +1343,7 @@ export default {
       }
     },
     init(fromSubmission = false) {
+      const requestId = ++this.problemRequestId;
       if(this.$route.name === "ContestFullProblemDetails"){
         this.$store.dispatch('getContest');
       }
@@ -1355,8 +1359,10 @@ export default {
           ? "getContestProblem"
           : "getProblem";
       this.loading = true;
+      this.submitDisabled = true;
       api[func](this.problemID, this.contestID, this.groupID, true).then(
         (res) => {
+          if (requestId !== this.problemRequestId) return;
           let result = res.data.data;
           this.changeDomTitle({ title: result.problem.title });
           result["myStatus"] = -10; // 设置默认值
@@ -1369,6 +1375,7 @@ export default {
           }
 
           this.problemData = result;
+          this.submitDisabled = false;
           if (result.problem.judgeMode === "multi-pass") {
             this.openTestCaseDrawer = false;
           }
@@ -1387,6 +1394,7 @@ export default {
                 true
               )
               .then((res) => {
+                if (requestId !== this.problemRequestId) return;
                 let statusMap = res.data.data;
                 if (statusMap[result.problem.id].status != -10) {
                   this.submissionExists = true;
@@ -1423,6 +1431,7 @@ export default {
           });
         },
         (err) => {
+          if (requestId !== this.problemRequestId) return;
           this.submitDisabled = true;
           this.loading = false;
         }
@@ -1551,6 +1560,7 @@ export default {
         .catch(() => {});
     },
     getUserLastAccepetedCode() {
+      const requestId = this.problemRequestId;
       if (this.problemData.myStatus != 0) {
         this.$notify.error({
           title: this.$i18n.t("m.Error"),
@@ -1574,12 +1584,14 @@ export default {
         }
       )
         .then(() => {
+          if (requestId !== this.problemRequestId) return;
           api
             .getUserLastAccepetedCode(
               this.problemData.problem.id,
               this.contestID
             )
             .then((res) => {
+              if (requestId !== this.problemRequestId) return;
               this.code = res.data.data.code;
               let lang = res.data.data.language;
               if (lang && this.problemData.languages.includes(lang)) {
@@ -1589,48 +1601,45 @@ export default {
         })
         .catch(() => {});
     },
+    // 清除定时器无法取消已发出的请求，切题、重新提交后让旧回调失效。
+    invalidateSubmission() {
+      clearTimeout(this.refreshStatus);
+      return ++this.submissionVersion;
+    },
     checkSubmissionStatus() {
-      // 使用setTimeout避免一些问题
-      if (this.refreshStatus) {
-        // 如果之前的提交状态检查还没有停止,则停止,否则将会失去timeout的引用造成无限请求
-        clearTimeout(this.refreshStatus);
-      }
+      const version = this.submissionVersion;
+      const submitId = this.submissionId;
+      const isCurrent = () =>
+        version === this.submissionVersion && submitId === this.submissionId;
       const checkStatus = () => {
-        let submitId = this.submissionId;
+        if (!isCurrent()) return;
         api.getSubmission(submitId).then(
           (res) => {
-            this.result.status = res.data.data.submission.status;
-            if (Object.keys(res.data.data.submission).length !== 0) {
-              // status不为判题和排队中才表示此次判题结束
-              if (
-                res.data.data.submission.status !=
-                  JUDGE_STATUS_RESERVE["Pending"] &&
-                res.data.data.submission.status !=
-                  JUDGE_STATUS_RESERVE["Compiling"] &&
-                res.data.data.submission.status !=
-                  JUDGE_STATUS_RESERVE["Judging"]
-              ) {
-                this.submitting = false;
-                this.submitted = false;
-                clearTimeout(this.refreshStatus);
-                this.init(true);
-                if(this.showProblemHorizontalMenu){
-                  this.$refs.problemHorizontalMenu.getFullScreenProblemList();
-                }
-              } else {
-                this.refreshStatus = setTimeout(checkStatus, 2000);
-              }
-            } else {
+            if (!isCurrent()) return;
+            const { status } = res.data.data.submission || {};
+            if (status != null) this.result.status = status;
+            if (status == null || [
+              JUDGE_STATUS_RESERVE.Pending,
+              JUDGE_STATUS_RESERVE.Compiling,
+              JUDGE_STATUS_RESERVE.Judging,
+            ].includes(status)) {
               this.refreshStatus = setTimeout(checkStatus, 2000);
+              return;
+            }
+            this.submitting = false;
+            this.submitted = false;
+            this.init(true);
+            if (this.showProblemHorizontalMenu) {
+              this.$refs.problemHorizontalMenu.getFullScreenProblemList();
             }
           },
-          (res) => {
+          () => {
+            if (!isCurrent()) return;
             this.submitting = false;
-            clearTimeout(this.refreshStatus);
+            this.submitted = false;
           }
         );
       };
-      // 设置每2秒检查一下该题的提交结果
       this.refreshStatus = setTimeout(checkStatus, 2000);
     },
 
@@ -1640,8 +1649,10 @@ export default {
         myMessage.warning(this.$i18n.t("m.Enter_the_contest_password"));
         return;
       }
+      const requestId = this.problemRequestId;
       api.registerContest(this.contestID + "", this.submitPwd).then(
         (res) => {
+          if (requestId !== this.problemRequestId) return;
           this.$store.commit("contestSubmitAccess", { submitAccess: true });
           this.submitPwdVisible = false;
           this.submitCode();
@@ -1651,6 +1662,7 @@ export default {
     },
 
     submitCode() {
+      if (this.submitDisabled) return;
       if (this.code.trim() === "") {
         myMessage.error(this.$i18n.t("m.Code_can_not_be_empty"));
         return;
@@ -1667,6 +1679,7 @@ export default {
         return;
       }
 
+      const version = this.invalidateSubmission();
       this.submissionId = "";
       this.result = { status: 9 };
       this.submitting = true;
@@ -1683,9 +1696,11 @@ export default {
         data.captcha = this.captchaCode;
       }
       const submitFunc = (data, detailsVisible) => {
+        if (version !== this.submissionVersion) return;
         this.statusVisible = true;
         api.submitCode(data).then(
           (res) => {
+            if (version !== this.submissionVersion) return;
             this.submissionId = res.data.data && res.data.data.submitId;
             // 定时检查状态
             this.submitting = false;
@@ -1706,11 +1721,8 @@ export default {
             this.submitted = true;
             this.checkSubmissionStatus();
           },
-          (res) => {
-            // this.getCaptchaSrc();
-            // if (res.data.data.startsWith('Captcha is required')) {
-            //   this.captchaRequired = true;
-            // }
+          () => {
+            if (version !== this.submissionVersion) return;
             this.submitting = false;
             this.statusVisible = false;
           }
@@ -1740,6 +1752,7 @@ export default {
               }, 1000);
             })
             .catch(() => {
+              if (version !== this.submissionVersion) return;
               this.submitting = false;
             });
         } else {
@@ -1751,15 +1764,18 @@ export default {
     },
 
     reSubmit(submitId) {
+      const version = this.invalidateSubmission();
       this.result = { status: 9 };
       this.submitting = true;
       api.reSubmitRemoteJudge(submitId).then(
         (res) => {
+          if (version !== this.submissionVersion) return;
           myMessage.success(this.$i18n.t("m.Resubmitted_Successfully"));
           this.submitted = true;
           this.checkSubmissionStatus();
         },
-        (err) => {
+        () => {
+          if (version !== this.submissionVersion) return;
           this.submitting = false;
           this.statusVisible = false;
         }
@@ -1861,9 +1877,11 @@ export default {
       const wasDone = Boolean(
         this.guideContextNode && this.guideContextNode.userStatus === "done"
       );
+      const requestId = this.problemRequestId;
+      this.guideContextAuthed = null;
       api.getLearningGuide().then(
         (res) => {
-          if (Number(this.$route.query && this.$route.query.guideNode) !== rawId) {
+          if (requestId !== this.problemRequestId || reqAuthed !== Boolean(this.isAuthenticated)) {
             return;
           }
           const data = (res && res.data && res.data.data) || {};
@@ -1917,8 +1935,24 @@ export default {
         query,
       });
     },
+    resetProblemState() {
+      this.invalidateSubmission();
+      this.submissionId = "";
+      this.submitted = false;
+      this.submitting = false;
+      this.statusVisible = false;
+      this.submissionExists = false;
+      this.openTestCaseDrawer = false;
+      this.mySubmissions = [];
+      this.mySubmission_total = 0;
+      this.loadingTable = false;
+      this.userExtraFile = null;
+      this.problemData.myStatus = -10;
+      this.result = { status: 9 };
+    },
     beforeLeaveDo(cid){
-      clearInterval(this.refreshStatus);
+      this.invalidateSubmission();
+      this.problemRequestId++;
       storage.set(
         buildProblemCodeAndSettingKey(this.problemID, cid),
         {
@@ -2091,27 +2125,15 @@ export default {
   },
   watch: {
     $route() {
-      clearTimeout(this.refreshStatus);
+      this.resetProblemState();
       this.initProblemCodeAndSetting();
-      this.submitted = false;
-      this.submitDisabled = false;
-      this.submitting = false;
-      this.statusVisible = false;
-      this.result = { status: 9 };
       this.init();
     },
-    isAuthenticated(newVal) {
-      if (newVal === true) {
-        clearTimeout(this.refreshStatus);
-        this.submitted = false;
-        this.submitDisabled = false;
-        this.submitting = false;
-        this.statusVisible = false;
-        this.result = { status: 9 };
-        this.init();
-      } else {
-        this.loadGuideContext(false);
-      }
+    isAuthenticated() {
+      this.resetProblemState();
+      this.guideContextNode = null;
+      this.guideJustLit = false;
+      this.init();
     },
     activeName() {
       this.resizeWatchHeight();
