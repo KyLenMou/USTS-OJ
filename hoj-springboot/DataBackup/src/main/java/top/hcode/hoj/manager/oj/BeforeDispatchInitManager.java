@@ -211,7 +211,10 @@ public class BeforeDispatchInitManager {
         QueryWrapper<TrainingProblem> trainingProblemQueryWrapper = new QueryWrapper<>();
         trainingProblemQueryWrapper.eq("tid", tid)
                 .eq("display_id", displayId);
-        TrainingProblem trainingProblem = trainingProblemEntityService.getOne(trainingProblemQueryWrapper);
+        TrainingProblem trainingProblem = trainingProblemEntityService.getOne(trainingProblemQueryWrapper, false);
+        if (trainingProblem == null) {
+            throw new StatusFailException("错误！当前训练题单中不存在该题目，请从公开题库提交！");
+        }
         judge.setPid(trainingProblem.getPid());
 
         Problem problem = problemEntityService.getById(trainingProblem.getPid());
