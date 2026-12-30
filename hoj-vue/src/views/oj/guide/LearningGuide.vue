@@ -2858,6 +2858,7 @@ export default {
 }
 
 .drawer-header {
+  flex-shrink: 0;
   padding: 18px 22px;
   border-bottom: 1px solid #ebeef5;
   display: flex;
@@ -2891,7 +2892,12 @@ export default {
   gap: 18px;
 }
 
+.drawer-body > * {
+  flex-shrink: 0;
+}
+
 .drawer-footer {
+  flex-shrink: 0;
   padding: 12px 22px;
   border-top: 1px solid #ebeef5;
   background: #fafbfc;
@@ -3242,5 +3248,11 @@ export default {
 <style>
 .guide-drawer-wrapper {
   z-index: 2600 !important;
+}
+
+.guide-drawer-wrapper .el-drawer__body {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 </style>
