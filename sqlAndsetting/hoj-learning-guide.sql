@@ -535,12 +535,12 @@ LEFT JOIN learning_node existing ON existing.id = 52 OR existing.title = '矩阵
 WHERE s.id = 5 AND s.code = 'dp' AND existing.id IS NULL
   AND (SELECT COUNT(*) FROM learning_node WHERE id BETWEEN 1 AND 51) = 51;
 
--- 只为仍未配置的默认节点绑定本站当前公开题目，按题单顺序排列。
+-- 为未配置的默认节点绑定公开题目，并升级完整匹配旧版题单的 #39 和 #52。
 -- 后台保存过的空题单使用空字符串，保留管理员主动清空的配置。
 UPDATE learning_node n
 JOIN learning_stage s ON s.id = n.stage_id
 JOIN (
-  SELECT m.node_id, m.stage_code, m.node_title, m.threshold, m.target,
+  SELECT m.node_id, m.stage_code, m.node_title, m.threshold, m.target, m.ids AS expected_ids,
          GROUP_CONCAT(DISTINCT p.problem_id ORDER BY FIND_IN_SET(BINARY p.problem_id, BINARY m.ids)) AS ids
   FROM (
     SELECT 1 AS node_id, 'basics' AS stage_code, '标准 I/O 与数据类型' AS node_title, 70 AS threshold, 8 AS target, 'LGB2002,LGP1001,LGB2005,LGB2013,NC22165,LGP5705,LGP5706' AS ids
@@ -581,7 +581,7 @@ JOIN (
     UNION ALL SELECT 36, 'dp', '状态压缩 DP', 60, 15, 'LGP1433,LGP1171,LGP1879,LGP1896,LGP2704,LGP3052,AT_DP_O,CF580D,LGP2831,CF165E,AT_DP_U,CF1215E'
     UNION ALL SELECT 37, 'dp', '折半搜索与启发式搜索', 60, 12, 'LGP4799,LGP1379,LGP2962,CF888E,LGP3067,LGP2324,LGP2534,CF1006F,CF525E,LGP5507'
     UNION ALL SELECT 38, 'math', '取模运算与同余基础', 70, 10, 'LGP1055,LGP1017,ABC200C,ABC105D,LGP1043,ABC164D,LGP1982'
-    UNION ALL SELECT 39, 'math', '快速幂', 67, 10, 'LGP1226,NC50908,CCF-1104,LGP1045,CF630I,AC-ABC228_E,ABC293E'
+    UNION ALL SELECT 39, 'math', '快速幂', 67, 10, 'LGP1226,NC50908,LGP1965,LGP1045,CF185A,CF630I,ABC228E,ABC293E'
     UNION ALL SELECT 40, 'math', '最大公约数与素数判定', 70, 10, 'LGP1029,LGP1075,NC14399,LGP1217,LGP1372,ABC169D,ABC125C,LGP1069,CF1349A'
     UNION ALL SELECT 41, 'math', '素数筛法（埃氏 / 欧拉筛）', 67, 10, 'LGP3383,CF776B,LGP1865,LGP1835,ABC177E,LGP1621,CF154B,CF1366D,LGP2158'
     UNION ALL SELECT 42, 'math', '乘法逆元', 67, 10, 'LGP3811,LGP2613,LGP5431,LGP1593,CF300C'
@@ -594,15 +594,26 @@ JOIN (
     UNION ALL SELECT 49, 'string', '字符串哈希', 67, 10, 'LGP3370,LGP10468,CF271D,CF514C,LGP10469,LGP3501,ABC284F,LGP4503,ABC331F,LGP3538'
     UNION ALL SELECT 50, 'string', '前缀函数与 KMP', 65, 12, 'LGP3375,NC50314,LGP4391,LGP3435,CF126B,CF432D,CF471D,LGP4824,CF1200E,LGP2375,LGP5829,LGP3193'
     UNION ALL SELECT 51, 'string', '字典树 (Trie)', 65, 12, 'LGP8306,LGP2580,LGP10470,LGP3879,NC50343,LGP10471,LGP2922,CF706D,ABC287E,ABC353E,LGP4551,LGP4735'
-    UNION ALL SELECT 52, 'dp', '矩阵快速幂与 DP 加速', 60, 12, 'LGP3390,LGP1962,LGP1939,LGP2886,CF1117D'
+    UNION ALL SELECT 52, 'dp', '矩阵快速幂与 DP 加速', 60, 12, 'LGP3390,LGP1962,LGP1939,LGP1349,LGP2044,LGP3758,LGP4159,LGP2886,CF1117D'
   ) m
   JOIN problem p ON FIND_IN_SET(BINARY p.problem_id, BINARY m.ids) > 0
   WHERE p.auth = 1 AND (p.is_group = 0 OR p.is_group IS NULL)
-  GROUP BY m.node_id, m.stage_code, m.node_title, m.threshold, m.target
+  GROUP BY m.node_id, m.stage_code, m.node_title, m.threshold, m.target, m.ids
 ) b ON b.node_id = n.id AND BINARY b.node_title = BINARY n.title AND BINARY b.stage_code = BINARY s.code
 SET n.problem_ids = b.ids, n.pass_threshold = b.threshold, n.tag_mastery_target = b.target
-WHERE n.training_id IS NULL AND n.problem_ids IS NULL AND n.tag_ids IS NULL
-  AND n.pass_threshold = 67 AND n.tag_mastery_target = 5 AND n.status = 1 AND s.status = 1;
+WHERE n.training_id IS NULL AND n.tag_ids IS NULL AND n.status = 1 AND s.status = 1
+  AND (
+    (n.problem_ids IS NULL AND n.pass_threshold = 67 AND n.tag_mastery_target = 5)
+    OR (
+      -- 旧版已绑定的节点必须等新题全部公开后再整体切换，避免缩短已有题单。
+      BINARY b.ids = BINARY b.expected_ids
+      AND n.pass_threshold = b.threshold AND n.tag_mastery_target = b.target
+      AND (
+        (n.id = 39 AND BINARY n.problem_ids = 'LGP1226,NC50908,CCF-1104,LGP1045,CF630I,AC-ABC228_E,ABC293E')
+        OR (n.id = 52 AND BINARY n.problem_ids = 'LGP3390,LGP1962,LGP1939,LGP2886,CF1117D')
+      )
+    )
+  );
 
 -- =====================================================================
 -- 若线上库已导入旧版 25 节点模板且尚未手工绑定题单，如需切换为 7 分支 52 节点原子化技能树：
