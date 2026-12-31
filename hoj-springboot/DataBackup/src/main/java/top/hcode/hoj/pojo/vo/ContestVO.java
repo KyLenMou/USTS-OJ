@@ -83,4 +83,10 @@ public class ContestVO implements Serializable {
 
     @ApiModelProperty(value = "是否允许比赛结束后继续交题")
     private Boolean allowEndSubmit;
+
+    @ApiModelProperty(value = "是否允许赛后虚拟参赛(VP)")
+    private Boolean allowVp;
+
+    @ApiModelProperty(value = "当前登录用户的虚拟参赛状态")
+    private ContestVpVO vpInfo;
 }

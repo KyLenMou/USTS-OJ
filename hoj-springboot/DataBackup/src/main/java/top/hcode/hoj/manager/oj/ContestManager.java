@@ -103,6 +103,9 @@ public class ContestManager {
     @Autowired
     private GroupValidator groupValidator;
 
+    @Autowired
+    private ContestVpManager contestVpManager;
+
     public IPage<ContestVO> getContestList(Integer limit, Integer currentPage, Integer status, Integer type, String keyword) {
         // 页数，每页题数若为空，设置默认值
         if (currentPage == null || currentPage < 1) currentPage = 1;
@@ -130,7 +133,12 @@ public class ContestManager {
         }
 
         // 设置当前服务器系统时间
-        contestInfo.setNow(new Date());
+        Date now = new Date();
+        contestInfo.setNow(now);
+        contestInfo.setAllowVp(!Boolean.FALSE.equals(contest.getAllowVp()));
+        if (userRolesVo != null && contestVpManager != null) {
+            contestInfo.setVpInfo(contestVpManager.getContestVpVO(contest, userRolesVo.getUid(), now));
+        }
 
         return contestInfo;
     }
@@ -251,6 +259,20 @@ public class ContestManager {
         // 超级管理员或者该比赛的创建者，则为比赛管理者
         boolean isRoot = SecurityUtils.getSubject().hasRole("root");
 
+        Date now = new Date();
+        if (contestVpManager != null && contestVpManager.getScheduledVp(contest, userRolesVo.getUid(), now) != null) {
+            throw new StatusForbiddenException("您已预约本场比赛虚拟参赛，请等待开赛或取消预约后再访问题目！");
+        }
+        ContestVp runningVp = contestVpManager != null ? contestVpManager.getRunningVp(contest, userRolesVo.getUid(), now) : null;
+        if (runningVp != null) {
+            contestValidator.validateContestAuth(contest, userRolesVo, isRoot);
+            Date cutoff = contestVpManager.getOfficialReplayCutoffTime(contest, runningVp, now);
+            List<ContestProblemVO> vpProblemList = contestProblemEntityService.getContestProblemList(
+                    cid, contest.getStartTime(), contest.getEndTime(), cutoff, false, contest.getAuthor(), groupRootUidList, false);
+            mergeUserVpProblemCounts(vpProblemList, contest, runningVp, userRolesVo.getUid(), now);
+            return vpProblemList;
+        }
+
         if (!Objects.equals(contest.getOpenRank(), true)) { // 当比賽没有開放赛外榜单，需要鉴权
             // 需要对该比赛做判断，是否处于开始或结束状态才可以获取题目列表，同时若是私有赛需要判断是否已注册（比赛管理员包括超级管理员可以直接获取）
             contestValidator.validateContestAuth(contest, userRolesVo, isRoot);
@@ -299,6 +321,12 @@ public class ContestManager {
         // 需要对该比赛做判断，是否处于开始或结束状态才可以获取题目列表，同时若是私有赛需要判断是否已注册（比赛管理员包括超级管理员可以直接获取）
         contestValidator.validateContestAuth(contest, userRolesVo, isRoot);
 
+        Date now = new Date();
+        if (contestVpManager != null && contestVpManager.getScheduledVp(contest, userRolesVo.getUid(), now) != null) {
+            throw new StatusForbiddenException("您已预约本场比赛虚拟参赛，请等待开赛或取消预约后再访问题目！");
+        }
+        ContestVp runningVp = contestVpManager != null ? contestVpManager.getRunningVp(contest, userRolesVo.getUid(), now) : null;
+
         List<ProblemFullScreenListVO> problemList = contestProblemEntityService.getContestFullScreenProblemList(cid);
         List<Long> pidList = problemList.stream().map(ProblemFullScreenListVO::getPid).collect(Collectors.toList());
 
@@ -308,14 +336,24 @@ public class ContestManager {
                 .eq("uid", userRolesVo.getUid())
                 .orderByDesc("submit_time");
         queryWrapper.eq("cid", cid);
+        if (runningVp != null) {
+            queryWrapper.ge("submit_time", runningVp.getStartTime())
+                    .lt("submit_time", runningVp.getEndTime());
+        }
 
         boolean isACMContest = contest.getType().intValue() == Constants.Contest.TYPE_ACM.getCode();
 
         List<Judge> judges = judgeEntityService.list(queryWrapper);
 
         boolean isSealRank = false;
+        Date vpSealStartTime = null;
         if (!isACMContest && CollectionUtil.isNotEmpty(judges)) {
-            isSealRank = contestValidator.isSealRank(userRolesVo.getUid(), contest, false, isRoot);
+            if (runningVp != null) {
+                isSealRank = contestVpManager.isVpSealed(contest, runningVp, now);
+                vpSealStartTime = contestVpManager.getVpSealStartTime(contest, runningVp);
+            } else {
+                isSealRank = contestValidator.isSealRank(userRolesVo.getUid(), contest, false, isRoot);
+            }
         }
 
         HashMap<Long, Pair_<Integer, Integer>> pidMap = new HashMap<>();
@@ -327,10 +365,9 @@ public class ContestManager {
             }
             if (!isACMContest) {
                 if (!pidMap.containsKey(judge.getPid())) {
-                    // IO比赛的，如果还未写入，则使用最新一次提交的结果
-                    // 判断该提交是否为封榜之后的提交,OI赛制封榜后的提交看不到提交结果，
-                    // 只有比赛结束可以看到,比赛管理员与超级管理员的提交除外
-                    if (isSealRank) {
+                    boolean maskOiResult = isSealRank
+                            && (vpSealStartTime == null || !judge.getSubmitTime().before(vpSealStartTime));
+                    if (maskOiResult) {
                         pidMap.put(judge.getPid(), new Pair_<>(Constants.Judge.STATUS_SUBMITTED_UNKNOWN_RESULT.getStatus(), null));
                     } else {
                         pidMap.put(judge.getPid(), new Pair_<>(judge.getStatus(), judge.getScore()));
@@ -370,6 +407,11 @@ public class ContestManager {
         // 需要对该比赛做判断，是否处于开始或结束状态才可以获取题目，同时若是私有赛需要判断是否已注册（比赛管理员包括超级管理员可以直接获取）
         contestValidator.validateContestAuth(contest, userRolesVo, isRoot);
 
+        Date now = new Date();
+        if (contestVpManager != null && contestVpManager.getScheduledVp(contest, userRolesVo.getUid(), now) != null) {
+            throw new StatusForbiddenException("您已预约本场比赛虚拟参赛，请等待开赛或取消预约后再访问题目！");
+        }
+        ContestVp runningVp = contestVpManager != null ? contestVpManager.getRunningVp(contest, userRolesVo.getUid(), now) : null;
         // 根据cid和displayId获取pid
         QueryWrapper<ContestProblem> contestProblemQueryWrapper = new QueryWrapper<>();
         contestProblemQueryWrapper.eq("cid", cid).eq("display_id", displayId);
@@ -391,8 +433,12 @@ public class ContestManager {
 
         List<Tag> tags = new LinkedList<>();
 
-        // 比赛结束后才开放标签和source、出题人、难度
-        if (contest.getStatus().intValue() != Constants.Contest.STATUS_ENDED.getCode()) {
+        // 比赛结束后才开放标签和source、出题人、难度；进行中的VP同样隐藏题源、难度与标签
+        if (runningVp != null) {
+            problem.setSource(null);
+            problem.setAuthor(null);
+            problem.setDifficulty(null);
+        } else if (contest.getStatus().intValue() != Constants.Contest.STATUS_ENDED.getCode()) {
             problem.setSource(null);
             problem.setAuthor(null);
             problem.setDifficulty(null);
@@ -426,8 +472,10 @@ public class ContestManager {
         });
 
         Date sealRankTime = null;
-        //封榜时间除超级管理员和比赛管理员外 其它人不可看到最新数据
-        if (contestValidator.isSealRank(userRolesVo.getUid(), contest, true, isRoot)) {
+        if (runningVp != null) {
+            sealRankTime = contestVpManager.getOfficialReplayCutoffTime(contest, runningVp, now);
+        } else if (contestValidator.isSealRank(userRolesVo.getUid(), contest, true, isRoot)) {
+            //封榜时间除超级管理员和比赛管理员外 其它人不可看到最新数据
             sealRankTime = contest.getSealRankTime();
         } else {
             isContainsContestEndJudge = Objects.equals(contest.getAllowEndSubmit(), true)
@@ -487,6 +535,12 @@ public class ContestManager {
         // 需要对该比赛做判断，是否处于开始或结束状态才可以获取题目，同时若是私有赛需要判断是否已注册（比赛管理员包括超级管理员可以直接获取）
         contestValidator.validateContestAuth(contest, userRolesVo, isRoot);
 
+        Date now = new Date();
+        if (contestVpManager != null && contestVpManager.getScheduledVp(contest, userRolesVo.getUid(), now) != null) {
+            throw new StatusForbiddenException("您已预约本场比赛虚拟参赛，请等待开赛或取消预约后再查看提交！");
+        }
+        ContestVp runningVp = contestVpManager != null ? contestVpManager.getRunningVp(contest, userRolesVo.getUid(), now) : null;
+
         // 页数，每页题数若为空，设置默认值
         if (currentPage == null || currentPage < 1) currentPage = 1;
         if (limit == null || limit < 1) limit = 30;
@@ -504,6 +558,47 @@ public class ContestManager {
         } else {
             rule = Constants.Contest.TYPE_OI.getName();
         }
+
+        IPage<JudgeVO> contestJudgeList;
+        if (runningVp != null) {
+            Date officialStart = onlyMine ? runningVp.getStartTime() : contest.getStartTime();
+            Date officialCutoff = onlyMine ? runningVp.getStartTime() : contestVpManager.getOfficialReplayCutoffTime(contest, runningVp, now);
+            boolean isOiVpSealed = contest.getType().intValue() == Constants.Contest.TYPE_OI.getCode()
+                    && contestVpManager.isVpSealed(contest, runningVp, now);
+            Date vpSealStartTime = isOiVpSealed ? contestVpManager.getVpSealStartTime(contest, runningVp) : null;
+            contestJudgeList = judgeEntityService.getContestJudgeList(limit,
+                    currentPage,
+                    displayId,
+                    searchCid,
+                    searchStatus,
+                    searchUsername,
+                    uid,
+                    false,
+                    rule,
+                    officialStart,
+                    officialCutoff,
+                    userRolesVo.getUid(),
+                    completeProblemID,
+                    runningVp.getStartTime(),
+                    runningVp.getEndTime(),
+                    vpSealStartTime);
+            if (contestJudgeList.getTotal() > 0) {
+                contestJudgeList.getRecords().forEach(judgeVo -> {
+                    if (!judgeVo.getUid().equals(userRolesVo.getUid())) {
+                        judgeVo.setTime(null);
+                        judgeVo.setMemory(null);
+                        judgeVo.setLength(null);
+                    } else if (isOiVpSealed && vpSealStartTime != null && !judgeVo.getSubmitTime().before(vpSealStartTime)) {
+                        judgeVo.setStatus(Constants.Judge.STATUS_SUBMITTED_UNKNOWN_RESULT.getStatus());
+                        judgeVo.setScore(null);
+                        judgeVo.setTime(null);
+                        judgeVo.setMemory(null);
+                    }
+                });
+            }
+            return contestJudgeList;
+        }
+
         Date sealRankTime = null;
 
         // 需要判断是否需要封榜
@@ -518,7 +613,7 @@ public class ContestManager {
             }
         }
         // OI比赛封榜期间不更新，ACM比赛封榜期间可看到自己的提交，但是其它人的不可见
-        IPage<JudgeVO> contestJudgeList = judgeEntityService.getContestJudgeList(limit,
+        contestJudgeList = judgeEntityService.getContestJudgeList(limit,
                 currentPage,
                 displayId,
                 searchCid,
@@ -585,10 +680,20 @@ public class ContestManager {
         // 需要对该比赛做判断，是否处于开始或结束状态才可以获取题目，同时若是私有赛需要判断是否已注册（比赛管理员包括超级管理员可以直接获取）
         contestValidator.validateContestAuth(contest, userRolesVo, isRoot);
 
+        Date now = new Date();
+        if (contestVpManager != null && contestVpManager.getScheduledVp(contest, userRolesVo.getUid(), now) != null) {
+            throw new StatusForbiddenException("您已预约本场比赛虚拟参赛，请等待开赛或取消预约后再查看榜单！");
+        }
+        ContestVp runningVp = contestVpManager != null ? contestVpManager.getRunningVp(contest, userRolesVo.getUid(), now) : null;
+
         // 校验该比赛是否开启了封榜模式，超级管理员和比赛创建者可以直接看到实际榜单
-        boolean isOpenSealRank = contestValidator.isSealRank(userRolesVo.getUid(), contest, forceRefresh, isRoot);
-        boolean isContainsAfterContestJudge = Objects.equals(contest.getAllowEndSubmit(), true)
+        boolean isOpenSealRank = runningVp != null
+                ? contestVpManager.isVpSealed(contest, runningVp, now)
+                : contestValidator.isSealRank(userRolesVo.getUid(), contest, forceRefresh, isRoot);
+        boolean isContainsAfterContestJudge = runningVp == null
+                && Objects.equals(contest.getAllowEndSubmit(), true)
                 && Objects.equals(contestRankDto.getContainsEnd(), true);
+        boolean includeVp = runningVp == null && Boolean.TRUE.equals(contestRankDto.getIncludeVp());
 
         IPage resultList;
         if (contest.getType().intValue() == Constants.Contest.TYPE_ACM.getCode()) {
@@ -603,7 +708,10 @@ public class ContestManager {
                     currentPage,
                     limit,
                     contestRankDto.getKeyword(),
-                    isContainsAfterContestJudge);
+                    isContainsAfterContestJudge,
+                    runningVp,
+                    now,
+                    includeVp);
 
         } else {
             // OI比赛
@@ -616,7 +724,10 @@ public class ContestManager {
                     currentPage,
                     limit,
                     contestRankDto.getKeyword(),
-                    isContainsAfterContestJudge);
+                    isContainsAfterContestJudge,
+                    runningVp,
+                    now,
+                    includeVp);
         }
         return resultList;
     }
@@ -699,6 +810,53 @@ public class ContestManager {
             throw new StatusFailException("提交失败");
         }
 
+    }
+
+    private void mergeUserVpProblemCounts(List<ContestProblemVO> problemList,
+                                          Contest contest,
+                                          ContestVp runningVp,
+                                          String uid,
+                                          Date now) {
+        if (CollectionUtil.isEmpty(problemList)) {
+            return;
+        }
+        Date vpCountCutoff = contestVpManager.isVpSealed(contest, runningVp, now)
+                ? contestVpManager.getVpSealStartTime(contest, runningVp)
+                : new Date(now.getTime() + 1000L);
+        if (vpCountCutoff == null || !vpCountCutoff.after(runningVp.getStartTime())) {
+            return;
+        }
+        QueryWrapper<Judge> queryWrapper = new QueryWrapper<>();
+        queryWrapper.select("cpid", "status")
+                .eq("cid", contest.getId())
+                .eq("uid", uid)
+                .ge("submit_time", runningVp.getStartTime())
+                .lt("submit_time", vpCountCutoff);
+        List<Judge> vpJudges = judgeEntityService.list(queryWrapper);
+        if (CollectionUtil.isEmpty(vpJudges)) {
+            return;
+        }
+        Map<Long, Integer> totalByCpid = new HashMap<>();
+        Map<Long, Integer> acByCpid = new HashMap<>();
+        for (Judge j : vpJudges) {
+            if (j.getCpid() == null) {
+                continue;
+            }
+            totalByCpid.merge(j.getCpid(), 1, Integer::sum);
+            if (Objects.equals(j.getStatus(), Constants.Judge.STATUS_ACCEPTED.getStatus())) {
+                acByCpid.merge(j.getCpid(), 1, Integer::sum);
+            }
+        }
+        for (ContestProblemVO vo : problemList) {
+            int addTotal = totalByCpid.getOrDefault(vo.getId(), 0);
+            int addAc = acByCpid.getOrDefault(vo.getId(), 0);
+            if (addTotal > 0) {
+                vo.setTotal((vo.getTotal() == null ? 0 : vo.getTotal()) + addTotal);
+            }
+            if (addAc > 0) {
+                vo.setAc((vo.getAc() == null ? 0 : vo.getAc()) + addAc);
+            }
+        }
     }
 
 }

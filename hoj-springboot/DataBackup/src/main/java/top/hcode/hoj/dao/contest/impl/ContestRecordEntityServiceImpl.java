@@ -188,4 +188,33 @@ public class ContestRecordEntityServiceImpl extends ServiceImpl<ContestRecordMap
         }
     }
 
+    @Override
+    public List<ContestRecordVO> getOIContestRecordUpToTime(Contest contest, List<Integer> externalCidList, Long maxTime) {
+        if (maxTime != null && maxTime < 0) {
+            return new ArrayList<>();
+        }
+        if (Objects.equals(Constants.Contest.OI_RANK_RECENT_SCORE.getName(), contest.getOiRankScoreType())) {
+            return contestRecordMapper.getOIContestRecordByRecentSubmission(
+                    contest.getId(), externalCidList, contest.getUid(), false, null, maxTime, false);
+        }
+        return contestRecordMapper.getOIContestRecordByHighestSubmission(
+                contest.getId(), externalCidList, contest.getUid(), false, null, maxTime, false);
+    }
+
+    @Override
+    public List<ContestRecordVO> getVpACMContestRecord(Long cid, Long vpId, Long maxTime) {
+        return contestRecordMapper.getVpACMContestRecord(cid, vpId, maxTime);
+    }
+
+    @Override
+    public List<ContestRecordVO> getVpOIContestRecord(Contest contest, Long vpId, Long maxTime) {
+        if (maxTime != null && maxTime < 0) {
+            return new ArrayList<>();
+        }
+        if (Objects.equals(Constants.Contest.OI_RANK_RECENT_SCORE.getName(), contest.getOiRankScoreType())) {
+            return contestRecordMapper.getVpOIContestRecordByRecentSubmission(contest.getId(), vpId, maxTime);
+        }
+        return contestRecordMapper.getVpOIContestRecordByHighestSubmission(contest.getId(), vpId, maxTime);
+    }
+
 }

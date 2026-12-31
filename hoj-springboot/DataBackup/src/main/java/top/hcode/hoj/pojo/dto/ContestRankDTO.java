@@ -33,6 +33,8 @@ public class ContestRankDTO {
 
     private Boolean containsEnd;
 
+    private Boolean includeVp;
+
     private List<String> concernedList;
 
     private List<Integer> externalCidList;

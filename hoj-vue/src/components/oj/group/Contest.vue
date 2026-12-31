@@ -224,7 +224,7 @@
 
           <el-row>
             <el-col
-              :md="8"
+              :md="6"
               :xs="24"
             >
               <el-form-item
@@ -241,24 +241,41 @@
             </el-col>
 
             <el-col
-            :md="8"
-            :xs="24"
-          >
-            <el-form-item
-              :label="$t('m.Allow_Submission_After_The_Contest_Ends')"
-              required
+              :md="6"
+              :xs="24"
             >
-              <el-switch
-                v-model="contest.allowEndSubmit"
-                :active-text="$t('m.Open')"
-                :inactive-text="$t('m.Close')"
+              <el-form-item
+                :label="$t('m.Allow_Submission_After_The_Contest_Ends')"
+                required
               >
-              </el-switch>
-            </el-form-item>
-          </el-col>
+                <el-switch
+                  v-model="contest.allowEndSubmit"
+                  :active-text="$t('m.Open')"
+                  :inactive-text="$t('m.Close')"
+                >
+                </el-switch>
+              </el-form-item>
+            </el-col>
 
             <el-col
-              :md="8"
+              :md="6"
+              :xs="24"
+            >
+              <el-form-item
+                :label="$t('m.Allow_Virtual_Participation')"
+                required
+              >
+                <el-switch
+                  v-model="contest.allowVp"
+                  :active-text="$t('m.Open')"
+                  :inactive-text="$t('m.Close')"
+                >
+                </el-switch>
+              </el-form-item>
+            </el-col>
+
+            <el-col
+              :md="6"
               :xs="24"
             >
               <el-form-item
@@ -694,6 +711,7 @@ export default {
         rankShowName: "username",
         openAccountLimit: false,
         allowEndSubmit: false,
+        allowVp: true,
         accountLimitRule: "",
         starAccount: [],
         oiRankScoreType: "Recent",
@@ -754,6 +772,8 @@ export default {
         openPrint: false,
         rankShowName: "username",
         openAccountLimit: false,
+        allowEndSubmit: false,
+        allowVp: true,
         accountLimitRule: "",
         starAccount: [],
         oiRankScoreType: "Recent",
@@ -770,6 +790,9 @@ export default {
           .getGroupContest(this.cid)
           .then((res) => {
             let data = res.data.data;
+            if (data.allowVp == null) {
+              data.allowVp = true;
+            }
             this.contest = data;
             this.changeDuration();
             // 封榜时间转换

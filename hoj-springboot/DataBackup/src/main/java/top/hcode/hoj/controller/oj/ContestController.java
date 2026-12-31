@@ -9,6 +9,7 @@ import top.hcode.hoj.annotation.AnonApi;
 import top.hcode.hoj.common.result.CommonResult;
 import top.hcode.hoj.pojo.dto.ContestPrintDTO;
 import top.hcode.hoj.pojo.dto.ContestRankDTO;
+import top.hcode.hoj.pojo.dto.ContestVpDTO;
 import top.hcode.hoj.pojo.dto.RegisterContestDTO;
 import top.hcode.hoj.pojo.dto.UserReadContestAnnouncementDTO;
 import top.hcode.hoj.pojo.entity.common.Announcement;
@@ -192,6 +193,18 @@ public class ContestController {
     public CommonResult<Void> submitPrintText(@RequestBody ContestPrintDTO contestPrintDto) {
 
         return contestService.submitPrintText(contestPrintDto);
+    }
+
+    @PostMapping("/start-contest-vp")
+    @RequiresAuthentication
+    public CommonResult<ContestVpVO> startContestVp(@RequestBody ContestVpDTO contestVpDto) {
+        return contestService.startContestVp(contestVpDto);
+    }
+
+    @PostMapping("/stop-contest-vp")
+    @RequiresAuthentication
+    public CommonResult<ContestVpVO> stopContestVp(@RequestBody ContestVpDTO contestVpDto) {
+        return contestService.stopContestVp(contestVpDto);
     }
 
 

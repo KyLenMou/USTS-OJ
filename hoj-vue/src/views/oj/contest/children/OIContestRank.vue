@@ -69,6 +69,13 @@
                   @change="getContestRankData(page)"
                 ></el-switch>
               </p>
+              <p v-if="isContestVpAllowed && !isVpRunning">
+                <span>{{ $t('m.Include_VP_In_Rank') }}</span>
+                <el-switch
+                  v-model="includeVp"
+                  @change="getContestRankData(page)"
+                ></el-switch>
+              </p>
               <p>
                 <span>{{ $t('m.Auto_Refresh') }}(10s)</span>
                 <el-switch
@@ -191,6 +198,10 @@
                       v-if="row.uid == userInfo.uid"
                     >Own</span>
                     <span
+                      class="contest-rank-flag vp-flag"
+                      v-if="row.isVp"
+                    >VP</span>
+                    <span
                       class="contest-rank-flag"
                       v-if="row.rank == -1"
                     >Star</span>
@@ -262,6 +273,10 @@
                       class="contest-rank-flag"
                       v-if="row.uid == userInfo.uid"
                     >Own</span>
+                    <span
+                      class="contest-rank-flag vp-flag"
+                      v-if="row.isVp"
+                    >VP</span>
                     <span
                       class="contest-rank-flag"
                       v-if="row.rank == -1"
@@ -501,6 +516,19 @@ export default {
     isContainsAfterContestJudge(newVal, OldVal) {
       this.getContestRankData(this.page);
     },
+    includeVp() {
+      this.getContestRankData(this.page);
+    },
+    isVpRunning(newVal) {
+      this.getContestRankData(1);
+      if (newVal) {
+        this.autoRefresh = true;
+        this.handleAutoRefresh(true);
+      } else {
+        this.autoRefresh = false;
+        this.handleAutoRefresh(false);
+      }
+    },
   },
   methods: {
     ...mapActions(["getContestProblems"]),
@@ -579,17 +607,11 @@ export default {
     applyToChart(rankData) {
       let [user, scores] = [[], []];
       let len = rankData.length;
-      let topIndex = this.concernedList.length || 0;
-      if (rankData.length > 0) {
-        if (rankData[0].uid == this.userInfo.uid) {
-          topIndex++;
-        }
-      }
+      let topIndex = this.pinnedTopOffset(rankData);
       for (let i = topIndex; i < len && i < topIndex + 10; i++) {
         let ele = rankData[i];
-        user.push(
-          this.getRankShowName(ele[this.contest.rankShowName], ele.username)
-        );
+        let baseName = this.getRankShowName(ele[this.contest.rankShowName], ele.username);
+        user.push(ele.isVp ? `${baseName} [VP]` : baseName);
         scores.push(ele.totalScore);
       }
       this.options.xAxis[0].data = user;
@@ -706,5 +728,10 @@ a.emphasis:hover {
 /deep/.vxe-table .vxe-cell {
   padding-left: 5px !important;
   padding-right: 5px !important;
+}
+.vp-flag {
+  background-color: #722ed1 !important;
+  color: #fff !important;
+  border-color: #722ed1 !important;
 }
 </style>

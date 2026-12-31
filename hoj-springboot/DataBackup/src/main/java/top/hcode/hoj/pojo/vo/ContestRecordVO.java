@@ -75,6 +75,9 @@ public class ContestRecordVO implements Serializable {
     @ApiModelProperty(value = "AC是否已校验")
     private Boolean checked;
 
+    @ApiModelProperty(value = "关联VP场次ID")
+    private Long vpId;
+
     private Date gmtCreate;
 
     private Date gmtModified;

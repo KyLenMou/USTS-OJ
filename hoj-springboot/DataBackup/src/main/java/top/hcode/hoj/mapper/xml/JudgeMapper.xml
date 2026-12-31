@@ -62,24 +62,48 @@
                 AND j.username like concat('%',#{username},'%')
             </if>
             <if test="status!=null">
-                AND j.status = #{status}
+                <choose>
+                    <when test="vpSealStartTime != null and vpEndTime != null and status == -5">
+                        AND (
+                            j.status = #{status}
+                            OR (j.uid = #{sealTimeUid} AND j.submit_time >= #{vpSealStartTime} AND #{vpEndTime} > j.submit_time)
+                        )
+                    </when>
+                    <when test="vpSealStartTime != null and vpEndTime != null">
+                        AND j.status = #{status}
+                        AND NOT (j.uid = #{sealTimeUid} AND j.submit_time >= #{vpSealStartTime} AND #{vpEndTime} > j.submit_time)
+                    </when>
+                    <otherwise>
+                        AND j.status = #{status}
+                    </otherwise>
+                </choose>
             </if>
             <if test="uid!=null and uid!=''">
                 AND j.uid = #{uid}
             </if>
-            <if test="beforeContestSubmit!=null and beforeContestSubmit==true">
-                AND #{startTime} > j.submit_time
-            </if>
-            <if test="beforeContestSubmit!=null and beforeContestSubmit==false">
-                AND j.submit_time >= #{startTime}
-            </if>
             <choose>
-                <when test="sealRankTime!=null and rule=='ACM'">
-                    AND (#{sealRankTime} > j.submit_time OR j.uid=#{sealTimeUid})
+                <when test="vpStartTime != null and vpEndTime != null">
+                    AND (
+                        (j.submit_time >= #{startTime} AND #{sealRankTime} > j.submit_time)
+                        OR (j.uid = #{sealTimeUid} AND j.submit_time >= #{vpStartTime} AND #{vpEndTime} > j.submit_time)
+                    )
                 </when>
-                <when test="sealRankTime!=null and rule=='OI'">
-                    AND #{sealRankTime} > j.submit_time
-                </when>
+                <otherwise>
+                    <if test="beforeContestSubmit!=null and beforeContestSubmit==true">
+                        AND #{startTime} > j.submit_time
+                    </if>
+                    <if test="beforeContestSubmit!=null and beforeContestSubmit==false">
+                        AND j.submit_time >= #{startTime}
+                    </if>
+                    <choose>
+                        <when test="sealRankTime!=null and rule=='ACM'">
+                            AND (#{sealRankTime} > j.submit_time OR j.uid=#{sealTimeUid})
+                        </when>
+                        <when test="sealRankTime!=null and rule=='OI'">
+                            AND #{sealRankTime} > j.submit_time
+                        </when>
+                    </choose>
+                </otherwise>
             </choose>
         </where>
         order by j.submit_time DESC,j.submit_id DESC

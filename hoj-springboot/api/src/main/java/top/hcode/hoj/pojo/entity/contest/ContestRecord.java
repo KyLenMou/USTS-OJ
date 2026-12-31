@@ -77,6 +77,9 @@ public class ContestRecord implements Serializable {
     @ApiModelProperty(value = "AC是否已校验")
     private Boolean checked;
 
+    @ApiModelProperty(value = "关联VP场次ID，正式赛与普通赛后提交为NULL")
+    private Long vpId;
+
     @TableField(fill = FieldFill.INSERT)
     private Date gmtCreate;
 

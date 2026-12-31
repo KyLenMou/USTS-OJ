@@ -8,8 +8,10 @@ import top.hcode.hoj.common.exception.StatusNotFoundException;
 import top.hcode.hoj.common.result.CommonResult;
 import top.hcode.hoj.common.result.ResultStatus;
 import top.hcode.hoj.manager.oj.ContestManager;
+import top.hcode.hoj.manager.oj.ContestVpManager;
 import top.hcode.hoj.pojo.dto.ContestPrintDTO;
 import top.hcode.hoj.pojo.dto.ContestRankDTO;
+import top.hcode.hoj.pojo.dto.ContestVpDTO;
 import top.hcode.hoj.pojo.dto.RegisterContestDTO;
 import top.hcode.hoj.pojo.dto.UserReadContestAnnouncementDTO;
 import top.hcode.hoj.pojo.entity.common.Announcement;
@@ -29,6 +31,9 @@ public class ContestServiceImpl implements ContestService {
 
     @Resource
     private ContestManager contestManager;
+
+    @Resource
+    private ContestVpManager contestVpManager;
 
     @Override
     public CommonResult<IPage<ContestVO>> getContestList(Integer limit, Integer currentPage, Integer status, Integer type, String keyword) {
@@ -157,6 +162,26 @@ public class ContestServiceImpl implements ContestService {
             return CommonResult.errorResponse(e.getMessage());
         } catch (StatusForbiddenException e) {
             return CommonResult.errorResponse(e.getMessage(), ResultStatus.FORBIDDEN);
+        }
+    }
+
+    @Override
+    public CommonResult<ContestVpVO> startContestVp(ContestVpDTO contestVpDto) {
+        try {
+            return CommonResult.successResponse(contestVpManager.startContestVp(contestVpDto));
+        } catch (StatusFailException e) {
+            return CommonResult.errorResponse(e.getMessage());
+        } catch (StatusForbiddenException e) {
+            return CommonResult.errorResponse(e.getMessage(), ResultStatus.FORBIDDEN);
+        }
+    }
+
+    @Override
+    public CommonResult<ContestVpVO> stopContestVp(ContestVpDTO contestVpDto) {
+        try {
+            return CommonResult.successResponse(contestVpManager.stopContestVp(contestVpDto));
+        } catch (StatusFailException e) {
+            return CommonResult.errorResponse(e.getMessage());
         }
     }
 }

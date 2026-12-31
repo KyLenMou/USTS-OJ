@@ -27,6 +27,9 @@
             <el-menu-item index="/home"
               ><i class="el-icon-s-home"></i>{{ $t('m.NavBar_Home') }}</el-menu-item
             >
+            <el-menu-item index="/guide"
+              ><i class="el-icon-guide"></i>{{ $t('m.NavBar_Guide') }}</el-menu-item
+            >
             <el-menu-item index="/problem"
               ><i class="el-icon-s-grid"></i
               >{{ $t('m.NavBar_Problem') }}</el-menu-item
@@ -447,6 +450,18 @@
               <mu-icon value=":el-icon-s-home" size="24"></mu-icon>
             </mu-list-item-action>
             <mu-list-item-title>{{ $t('m.NavBar_Home') }}</mu-list-item-title>
+          </mu-list-item>
+
+          <mu-list-item
+            button
+            to="/guide"
+            @click="opendrawer = !opendrawer"
+            active-class="mobile-menu-active"
+          >
+            <mu-list-item-action>
+              <mu-icon value=":el-icon-guide" size="24"></mu-icon>
+            </mu-list-item-action>
+            <mu-list-item-title>{{ $t('m.NavBar_Guide') }}</mu-list-item-title>
           </mu-list-item>
 
           <mu-list-item

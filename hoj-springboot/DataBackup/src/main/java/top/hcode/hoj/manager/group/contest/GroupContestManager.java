@@ -3,6 +3,7 @@ package top.hcode.hoj.manager.group.contest;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import org.apache.shiro.SecurityUtils;
@@ -14,10 +15,12 @@ import top.hcode.hoj.common.exception.StatusForbiddenException;
 import top.hcode.hoj.common.exception.StatusNotFoundException;
 import top.hcode.hoj.dao.contest.ContestEntityService;
 import top.hcode.hoj.dao.contest.ContestRegisterEntityService;
+import top.hcode.hoj.dao.contest.ContestVpEntityService;
 import top.hcode.hoj.dao.group.GroupContestEntityService;
 import top.hcode.hoj.dao.group.GroupEntityService;
 import top.hcode.hoj.pojo.entity.contest.Contest;
 import top.hcode.hoj.pojo.entity.contest.ContestRegister;
+import top.hcode.hoj.pojo.entity.contest.ContestVp;
 import top.hcode.hoj.pojo.entity.group.Group;
 import top.hcode.hoj.pojo.vo.AdminContestVO;
 import top.hcode.hoj.pojo.vo.ContestAwardConfigVO;
@@ -50,6 +53,9 @@ public class GroupContestManager {
 
     @Autowired
     private ContestRegisterEntityService contestRegisterEntityService;
+
+    @Autowired
+    private ContestVpEntityService contestVpEntityService;
 
     @Autowired
     private GroupValidator groupValidator;
@@ -152,6 +158,10 @@ public class GroupContestManager {
             adminContestVo.setAwardConfigList(new ArrayList<>());
         }
 
+        if (adminContestVo.getAllowVp() == null) {
+            adminContestVo.setAllowVp(true);
+        }
+
         return adminContestVo;
     }
 
@@ -178,6 +188,9 @@ public class GroupContestManager {
         }
 
         Contest contest = BeanUtil.copyProperties(adminContestVo, Contest.class, "starAccount");
+        if (contest.getAllowVp() == null) {
+            contest.setAllowVp(true);
+        }
         JSONObject accountJson = new JSONObject();
         if (adminContestVo.getStarAccount() == null) {
             accountJson.set("star_account", new ArrayList<>());
@@ -240,6 +253,9 @@ public class GroupContestManager {
         }
 
         Contest contest = BeanUtil.copyProperties(adminContestVo, Contest.class, "starAccount");
+        if (contest.getAllowVp() == null) {
+            contest.setAllowVp(true);
+        }
         JSONObject accountJson = new JSONObject();
         accountJson.set("star_account", adminContestVo.getStarAccount());
         contest.setStarAccount(accountJson.toString());
@@ -297,6 +313,9 @@ public class GroupContestManager {
         boolean isOk = contestEntityService.removeById(cid);
         if (!isOk) {
             throw new StatusFailException("删除失败");
+        }
+        if (contestVpEntityService != null) {
+            contestVpEntityService.remove(new QueryWrapper<ContestVp>().eq("cid", cid));
         }
     }
 

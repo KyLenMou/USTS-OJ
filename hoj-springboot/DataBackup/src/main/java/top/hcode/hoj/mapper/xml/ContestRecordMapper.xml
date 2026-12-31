@@ -8,13 +8,14 @@
         (SELECT status,uid,pid,cpid,
         MIN(submit_id) AS min_submit_id,
         MIN(submit_time) AS min_submit_time
-        FROM contest_record GROUP BY status,uid,pid,cpid
+        FROM contest_record WHERE vp_id IS NULL GROUP BY status,uid,pid,cpid
         ) AS t
         <where>
             t.status = c.status AND t.uid=c.uid AND t.pid=c.pid AND c.uid = u.uuid
             AND t.cpid=c.cpid
             AND t.min_submit_id=c.submit_id
             AND t.min_submit_time=c.submit_time
+            AND c.vp_id IS NULL
             <if test="status!=null">
                 AND c.status=#{status}
             </if>
@@ -33,6 +34,7 @@
             </when>
             <otherwise>cr.cid = #{cid}</otherwise>
         </choose>
+        AND cr.vp_id IS NULL
         AND cr.status IS NOT NULL
         <if test="contestCreatorUid != null">AND cr.uid != #{contestCreatorUid}</if>
         <choose>
@@ -45,16 +47,18 @@
     <sql id="oiFirstSubmissionTime">
         (SELECT MIN(first_submit.time) FROM contest_record first_submit
          WHERE first_submit.cid = cr.cid AND first_submit.uid = cr.uid
+         AND first_submit.vp_id IS NULL
          AND first_submit.pid = cr.pid AND first_submit.cpid = cr.cpid
          AND first_submit.time BETWEEN 0 AND cr.time)
     </sql>
 
     <select id="getOIContestRecordByRecentSubmission" resultType="top.hcode.hoj.pojo.vo.ContestRecordVO">
         SELECT cr.id,cr.cid,cr.uid,cr.pid,cr.cpid,cr.display_id,cr.submit_id,u.username,cr.status,cr.submit_time,
-        cr.time,COALESCE(cr.score, 0) AS score,cr.use_time,cr.checked,cr.gmt_create,cr.gmt_modified,
+        cr.time,COALESCE(cr.score, 0) AS score,cr.use_time,cr.checked,cr.vp_id,cr.gmt_create,cr.gmt_modified,
         CASE WHEN COALESCE(cr.score, 0) = 0 THEN <include refid="oiFirstSubmissionTime"/>
         ELSE (SELECT MIN(first_score.time) FROM contest_record first_score
          WHERE first_score.cid = cr.cid AND first_score.uid = cr.uid
+         AND first_score.vp_id IS NULL
          AND first_score.pid = cr.pid AND first_score.cpid = cr.cpid
          AND first_score.score = cr.score AND first_score.status IS NOT NULL
          AND first_score.time BETWEEN 0 AND cr.time) END AS first_score_time,
@@ -71,7 +75,7 @@
 
     <select id="getOIContestRecordByHighestSubmission" resultType="top.hcode.hoj.pojo.vo.ContestRecordVO">
         SELECT cr.id,cr.cid,cr.uid,cr.pid,cr.cpid,cr.display_id,cr.submit_id,u.username,cr.status,cr.submit_time,
-        cr.time,COALESCE(cr.score, 0) AS score,cr.use_time,cr.checked,cr.gmt_create,cr.gmt_modified,
+        cr.time,COALESCE(cr.score, 0) AS score,cr.use_time,cr.checked,cr.vp_id,cr.gmt_create,cr.gmt_modified,
         CASE WHEN COALESCE(cr.score, 0) = 0 THEN <include refid="oiFirstSubmissionTime"/>
         ELSE cr.time END AS first_score_time,
         u.gender,u.realname as realname,u.avatar,u.school,u.nickname
@@ -85,14 +89,14 @@
           ORDER BY cr.time ASC, cr.id ASC
     </select>
 
-
     <select id="getACMContestRecord" resultType="top.hcode.hoj.pojo.vo.ContestRecordVO">
         SELECT cr.id,cr.cid,cr.uid,cr.pid,cr.cpid,cr.display_id,cr.submit_id,u.username,cr.status,cr.submit_time,
-        cr.time,cr.score,cr.use_time,cr.checked,cr.gmt_create,cr.gmt_modified,
+        cr.time,cr.score,cr.use_time,cr.checked,cr.vp_id,cr.gmt_create,cr.gmt_modified,
         u.gender,u.realname as realname,u.avatar,u.school,u.nickname
         FROM contest_record cr,user_info u
         <where>
             cr.uid = u.uuid
+            AND cr.vp_id IS NULL
             <if test="externalCidList == null">
                 AND cr.cid = #{cid}
             </if>
@@ -109,6 +113,83 @@
             AND cr.status IS NOT NULL
             AND cr.uid != #{contestCreatorUid}
         </where>
-        ORDER BY cr.time ASC
+        ORDER BY cr.time ASC, cr.id ASC
+    </select>
+
+    <sql id="vpOiRecordFilter">
+        cr.cid = #{cid}
+        AND cr.vp_id IS NOT NULL
+        AND cr.status IS NOT NULL
+        <if test="vpId != null">AND cr.vp_id = #{vpId}</if>
+        AND cr.time BETWEEN 0 AND #{maxTime}
+    </sql>
+
+    <sql id="vpOiFirstSubmissionTime">
+        (SELECT MIN(first_submit.time) FROM contest_record first_submit
+         WHERE first_submit.cid = cr.cid AND first_submit.vp_id = cr.vp_id
+         AND first_submit.pid = cr.pid AND first_submit.cpid = cr.cpid
+         AND first_submit.time BETWEEN 0 AND cr.time)
+    </sql>
+
+    <select id="getVpACMContestRecord" resultType="top.hcode.hoj.pojo.vo.ContestRecordVO">
+        SELECT cr.id,cr.cid,cr.uid,cr.pid,cr.cpid,cr.display_id,cr.submit_id,u.username,cr.status,cr.submit_time,
+        cr.time,cr.score,cr.use_time,cr.checked,cr.vp_id,cr.gmt_create,cr.gmt_modified,
+        u.gender,u.realname as realname,u.avatar,u.school,u.nickname
+        FROM contest_record cr
+        INNER JOIN contest_vp vp ON cr.vp_id = vp.id
+        INNER JOIN user_info u ON cr.uid = u.uuid
+        <where>
+            cr.cid = #{cid}
+            AND cr.vp_id IS NOT NULL
+            AND cr.status IS NOT NULL
+            AND vp.status IN (0, 1)
+            <if test="vpId != null">
+                AND cr.vp_id = #{vpId}
+            </if>
+            <if test="maxTime != null">
+                AND cr.time BETWEEN 0 AND #{maxTime}
+            </if>
+        </where>
+        ORDER BY cr.time ASC, cr.id ASC
+    </select>
+
+    <select id="getVpOIContestRecordByRecentSubmission" resultType="top.hcode.hoj.pojo.vo.ContestRecordVO">
+        SELECT cr.id,cr.cid,cr.uid,cr.pid,cr.cpid,cr.display_id,cr.submit_id,u.username,cr.status,cr.submit_time,
+        cr.time,COALESCE(cr.score, 0) AS score,cr.use_time,cr.checked,cr.vp_id,cr.gmt_create,cr.gmt_modified,
+        CASE WHEN COALESCE(cr.score, 0) = 0 THEN <include refid="vpOiFirstSubmissionTime"/>
+        ELSE (SELECT MIN(first_score.time) FROM contest_record first_score
+         WHERE first_score.cid = cr.cid AND first_score.vp_id = cr.vp_id
+         AND first_score.pid = cr.pid AND first_score.cpid = cr.cpid
+         AND first_score.score = cr.score AND first_score.status IS NOT NULL
+         AND first_score.time BETWEEN 0 AND cr.time) END AS first_score_time,
+        u.gender,u.realname as realname,u.avatar,u.school,u.nickname
+        FROM
+        (SELECT cr.vp_id,cr.uid,cr.pid,cr.cpid,MAX(cr.time) AS time
+         FROM contest_record cr
+         INNER JOIN contest_vp vp ON cr.vp_id = vp.id AND vp.status IN (0, 1)
+         <where><include refid="vpOiRecordFilter"/></where>
+         GROUP BY cr.vp_id,cr.uid,cr.pid,cr.cpid) t
+        INNER JOIN contest_record cr ON t.vp_id = cr.vp_id AND t.uid = cr.uid AND t.pid = cr.pid AND t.cpid = cr.cpid AND t.time = cr.time
+        INNER JOIN user_info u ON u.uuid = cr.uid
+        WHERE <include refid="vpOiRecordFilter"/>
+        ORDER BY cr.time ASC, cr.id ASC
+    </select>
+
+    <select id="getVpOIContestRecordByHighestSubmission" resultType="top.hcode.hoj.pojo.vo.ContestRecordVO">
+        SELECT cr.id,cr.cid,cr.uid,cr.pid,cr.cpid,cr.display_id,cr.submit_id,u.username,cr.status,cr.submit_time,
+        cr.time,COALESCE(cr.score, 0) AS score,cr.use_time,cr.checked,cr.vp_id,cr.gmt_create,cr.gmt_modified,
+        CASE WHEN COALESCE(cr.score, 0) = 0 THEN <include refid="vpOiFirstSubmissionTime"/>
+        ELSE cr.time END AS first_score_time,
+        u.gender,u.realname as realname,u.avatar,u.school,u.nickname
+        FROM
+        (SELECT cr.vp_id,cr.uid,cr.pid,cr.cpid,MAX(COALESCE(cr.score, 0)) AS score
+         FROM contest_record cr
+         INNER JOIN contest_vp vp ON cr.vp_id = vp.id AND vp.status IN (0, 1)
+         <where><include refid="vpOiRecordFilter"/></where>
+         GROUP BY cr.vp_id,cr.uid,cr.pid,cr.cpid) t
+        INNER JOIN contest_record cr ON t.vp_id = cr.vp_id AND t.uid = cr.uid AND t.pid = cr.pid AND t.cpid = cr.cpid AND t.score = COALESCE(cr.score, 0)
+        INNER JOIN user_info u ON u.uuid = cr.uid
+        WHERE <include refid="vpOiRecordFilter"/>
+        ORDER BY cr.time ASC, cr.id ASC
     </select>
 </mapper>

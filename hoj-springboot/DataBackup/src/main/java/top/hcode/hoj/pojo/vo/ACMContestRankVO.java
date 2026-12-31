@@ -60,6 +60,9 @@ public class ACMContestRankVO {
     @ApiModelProperty(value = "ac题目数")
     private Integer ac;
 
+    @ApiModelProperty(value = "是否为虚拟参赛(VP)记录")
+    private Boolean isVp;
+
     @ApiModelProperty(value = "有提交的题的提交详情")
     private HashMap<String,HashMap<String,Object>> submissionInfo;
 }

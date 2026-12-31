@@ -6,11 +6,13 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.springframework.stereotype.Component;
 import top.hcode.hoj.pojo.entity.contest.Contest;
+import top.hcode.hoj.pojo.entity.contest.ContestVp;
 import top.hcode.hoj.pojo.vo.ACMContestRankVO;
 import top.hcode.hoj.pojo.vo.OIContestRankVO;
 
 import javax.annotation.Resource;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -48,20 +50,41 @@ public class ContestRankManager {
                                                          int limit,
                                                          String keyword,
                                                          Boolean isContainsAfterContestJudge) {
+        return getContestACMRankPage(isOpenSealRank, removeStar, currentUserId, concernedList,
+                externalCidList, contest, currentPage, limit, keyword, isContainsAfterContestJudge, null, null, false);
+    }
 
-        // 进行排序计算
-        List<ACMContestRankVO> orderResultList = contestCalculateRankManager.calcACMRank(isOpenSealRank,
-                removeStar,
+    public IPage<ACMContestRankVO> getContestACMRankPage(Boolean isOpenSealRank,
+                                                         Boolean removeStar,
+                                                         String currentUserId,
+                                                         List<String> concernedList,
+                                                         List<Integer> externalCidList,
+                                                         Contest contest,
+                                                         int currentPage,
+                                                         int limit,
+                                                         String keyword,
+                                                         Boolean isContainsAfterContestJudge,
+                                                         ContestVp activeRunningVp,
+                                                         Date replayNow,
+                                                         Boolean includeVp) {
+
+        List<ACMContestRankVO> orderResultList = contestCalculateRankManager.calcACMRank(
+                Boolean.TRUE.equals(isOpenSealRank),
+                Boolean.TRUE.equals(removeStar),
                 contest,
                 currentUserId,
                 concernedList,
                 externalCidList,
-                isContainsAfterContestJudge);
+                Boolean.TRUE.equals(isContainsAfterContestJudge),
+                activeRunningVp,
+                replayNow,
+                Boolean.TRUE.equals(includeVp));
 
         if (StrUtil.isNotBlank(keyword)) {
             String finalKeyword = keyword.trim().toLowerCase();
             orderResultList = orderResultList.stream()
-                    .filter(rankVo -> filterBySchoolORRankShowName(finalKeyword,
+                    .filter(rankVo -> (Boolean.TRUE.equals(rankVo.getIsVp()) && "vp".equals(finalKeyword))
+                            || filterBySchoolORRankShowName(finalKeyword,
                             rankVo.getSchool(),
                             getUserRankShowName(contest.getRankShowName(),
                                     rankVo.getUsername(),
@@ -70,7 +93,6 @@ public class ContestRankManager {
                     .collect(Collectors.toList());
         }
 
-        // 计算好排行榜，然后进行分页
         return getPagingRankList(orderResultList, currentPage, limit);
     }
 
@@ -97,19 +119,41 @@ public class ContestRankManager {
                                                        int limit,
                                                        String keyword,
                                                        Boolean isContainsAfterContestJudge) {
+        return getContestOIRankPage(isOpenSealRank, removeStar, currentUserId, concernedList,
+                externalCidList, contest, currentPage, limit, keyword, isContainsAfterContestJudge, null, null, false);
+    }
 
-        List<OIContestRankVO> orderResultList = contestCalculateRankManager.calcOIRank(isOpenSealRank,
-                removeStar,
+    public IPage<OIContestRankVO> getContestOIRankPage(Boolean isOpenSealRank,
+                                                       Boolean removeStar,
+                                                       String currentUserId,
+                                                       List<String> concernedList,
+                                                       List<Integer> externalCidList,
+                                                       Contest contest,
+                                                       int currentPage,
+                                                       int limit,
+                                                       String keyword,
+                                                       Boolean isContainsAfterContestJudge,
+                                                       ContestVp activeRunningVp,
+                                                       Date replayNow,
+                                                       Boolean includeVp) {
+
+        List<OIContestRankVO> orderResultList = contestCalculateRankManager.calcOIRank(
+                Boolean.TRUE.equals(isOpenSealRank),
+                Boolean.TRUE.equals(removeStar),
                 contest,
                 currentUserId,
                 concernedList,
                 externalCidList,
-                isContainsAfterContestJudge);
+                Boolean.TRUE.equals(isContainsAfterContestJudge),
+                activeRunningVp,
+                replayNow,
+                Boolean.TRUE.equals(includeVp));
 
         if (StrUtil.isNotBlank(keyword)) {
             String finalKeyword = keyword.trim().toLowerCase();
             orderResultList = orderResultList.stream()
-                    .filter(rankVo -> filterBySchoolORRankShowName(finalKeyword,
+                    .filter(rankVo -> (Boolean.TRUE.equals(rankVo.getIsVp()) && "vp".equals(finalKeyword))
+                            || filterBySchoolORRankShowName(finalKeyword,
                             rankVo.getSchool(),
                             getUserRankShowName(contest.getRankShowName(),
                                     rankVo.getUsername(),
@@ -118,7 +162,6 @@ public class ContestRankManager {
                     .collect(Collectors.toList());
         }
 
-        // 计算好排行榜，然后进行分页
         return getPagingRankList(orderResultList, currentPage, limit);
     }
 

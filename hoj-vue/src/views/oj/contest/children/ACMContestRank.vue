@@ -65,6 +65,13 @@
                   @change="getContestRankData(page)"
                 ></el-switch>
               </p>
+              <p v-if="isContestVpAllowed && !isVpRunning">
+                <span>{{ $t('m.Include_VP_In_Rank') }}</span>
+                <el-switch
+                  v-model="includeVp"
+                  @change="getContestRankData(page)"
+                ></el-switch>
+              </p>
               <p>
                 <span>{{ $t('m.Auto_Refresh') }}(10s)</span>
                 <el-switch
@@ -187,6 +194,10 @@
                       v-if="row.uid == userInfo.uid"
                     >Own</span>
                     <span
+                      class="contest-rank-flag vp-flag"
+                      v-if="row.isVp"
+                    >VP</span>
+                    <span
                       class="contest-rank-flag"
                       v-if="row.rank == -1"
                     >Star</span>
@@ -258,6 +269,10 @@
                       class="contest-rank-flag"
                       v-if="row.uid == userInfo.uid"
                     >Own</span>
+                    <span
+                      class="contest-rank-flag vp-flag"
+                      v-if="row.isVp"
+                    >VP</span>
                     <span
                       class="contest-rank-flag"
                       v-if="row.rank == -1"
@@ -672,18 +687,14 @@ export default {
     applyToChart(rankData) {
       let [users, seriesData] = [[], []];
       let len = rankData.length;
-      let topIndex = this.concernedList.length || 0;
-      if (rankData.length > 0) {
-        if (rankData[0].uid == this.userInfo.uid) {
-          topIndex++;
-        }
-      }
+      let topIndex = this.pinnedTopOffset(rankData);
       for (let i = topIndex; i < len && i < topIndex + 10; i++) {
         let rank = rankData[i];
-        let rankShowName = this.getRankShowName(
+        let baseName = this.getRankShowName(
           rank[this.contest.rankShowName],
           rank.username
         );
+        let rankShowName = rank.isVp ? `${baseName} [VP]` : baseName;
         users.push(rankShowName);
         let info = rank.submissionInfo;
         // 提取出已AC题目的时间
@@ -734,6 +745,19 @@ export default {
     },
     isContainsAfterContestJudge(newVal, OldVal) {
       this.getContestRankData(this.page);
+    },
+    includeVp() {
+      this.getContestRankData(this.page);
+    },
+    isVpRunning(newVal) {
+      this.getContestRankData(1);
+      if (newVal) {
+        this.autoRefresh = true;
+        this.handleAutoRefresh(true);
+      } else {
+        this.autoRefresh = false;
+        this.handleAutoRefresh(false);
+      }
     },
   },
   computed: {
@@ -815,5 +839,10 @@ a.emphasis:hover {
 }
 .submission-error {
   font-weight: 400;
+}
+.vp-flag {
+  background-color: #722ed1 !important;
+  color: #fff !important;
+  border-color: #722ed1 !important;
 }
 </style>
