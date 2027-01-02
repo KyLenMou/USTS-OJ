@@ -64,6 +64,9 @@ public class OIContestRankVO {
     @ApiModelProperty(value = "是否为虚拟参赛(VP)记录")
     private Boolean isVp;
 
+    @ApiModelProperty(value = "是否为置顶行（本人或关注用户）")
+    private Boolean isPinned;
+
     @ApiModelProperty(value = "OI的题对应提交得分")
     private HashMap<String, Integer> submissionInfo;
 

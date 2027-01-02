@@ -202,19 +202,20 @@ public class ContestRecordEntityServiceImpl extends ServiceImpl<ContestRecordMap
     }
 
     @Override
-    public List<ContestRecordVO> getVpACMContestRecord(Long cid, Long vpId, Long maxTime) {
-        return contestRecordMapper.getVpACMContestRecord(cid, vpId, maxTime);
+    public List<ContestRecordVO> getVpACMContestRecord(Long cid, Long vpId, Long maxTime, Date now) {
+        return contestRecordMapper.getVpACMContestRecord(cid, vpId, maxTime, now != null ? now : new Date());
     }
 
     @Override
-    public List<ContestRecordVO> getVpOIContestRecord(Contest contest, Long vpId, Long maxTime) {
+    public List<ContestRecordVO> getVpOIContestRecord(Contest contest, Long vpId, Long maxTime, Date now) {
         if (maxTime != null && maxTime < 0) {
             return new ArrayList<>();
         }
+        Date queryNow = now != null ? now : new Date();
         if (Objects.equals(Constants.Contest.OI_RANK_RECENT_SCORE.getName(), contest.getOiRankScoreType())) {
-            return contestRecordMapper.getVpOIContestRecordByRecentSubmission(contest.getId(), vpId, maxTime);
+            return contestRecordMapper.getVpOIContestRecordByRecentSubmission(contest.getId(), vpId, maxTime, queryNow);
         }
-        return contestRecordMapper.getVpOIContestRecordByHighestSubmission(contest.getId(), vpId, maxTime);
+        return contestRecordMapper.getVpOIContestRecordByHighestSubmission(contest.getId(), vpId, maxTime, queryNow);
     }
 
 }

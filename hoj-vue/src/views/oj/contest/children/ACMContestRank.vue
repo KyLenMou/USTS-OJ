@@ -67,10 +67,7 @@
               </p>
               <p v-if="isContestVpAllowed && !isVpRunning">
                 <span>{{ $t('m.Include_VP_In_Rank') }}</span>
-                <el-switch
-                  v-model="includeVp"
-                  @change="getContestRankData(page)"
-                ></el-switch>
+                <el-switch v-model="includeVp"></el-switch>
               </p>
               <p>
                 <span>{{ $t('m.Auto_Refresh') }}(10s)</span>
@@ -686,10 +683,9 @@ export default {
     },
     applyToChart(rankData) {
       let [users, seriesData] = [[], []];
-      let len = rankData.length;
-      let topIndex = this.pinnedTopOffset(rankData);
-      for (let i = topIndex; i < len && i < topIndex + 10; i++) {
-        let rank = rankData[i];
+      let chartRows = this.getChartRankRows(rankData);
+      for (let i = 0; i < chartRows.length; i++) {
+        let rank = chartRows[i];
         let baseName = this.getRankShowName(
           rank[this.contest.rankShowName],
           rank.username
@@ -747,7 +743,8 @@ export default {
       this.getContestRankData(this.page);
     },
     includeVp() {
-      this.getContestRankData(this.page);
+      this.page = 1;
+      this.getContestRankData(1);
     },
     isVpRunning(newVal) {
       this.getContestRankData(1);

@@ -684,9 +684,11 @@ export default {
       api
         .stopContestVp({ cid: Number(this.contestID) })
         .then(
-          () => {
+          (res) => {
             this.vpLoading = false;
-            this.$store.commit('changeVpInfo', { vpInfo: null });
+            this.$store.commit('changeVpInfo', {
+              vpInfo: (res && res.data && res.data.data) || null,
+            });
             myMessage.info(this.$i18n.t('m.VP_Cancel_Success'));
           },
           () => {

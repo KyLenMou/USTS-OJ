@@ -29,6 +29,8 @@ public class ContestVp implements Serializable {
 
     public static final int STATUS_ARCHIVED = 2;
 
+    public static final int STATUS_CANCELLED = 3;
+
     @TableId(value = "id", type = IdType.AUTO)
     @ApiModelProperty(value = "VP场次主键ID")
     private Long id;
@@ -45,7 +47,7 @@ public class ContestVp implements Serializable {
     @ApiModelProperty(value = "VP计划结束时间")
     private Date endTime;
 
-    @ApiModelProperty(value = "0:正常(待开赛/进行中/自然结束), 1:手动提前结束, 2:已取消或重开归档")
+    @ApiModelProperty(value = "0:正常(待开赛/进行中/自然结束), 1:手动提前结束, 2:重开归档, 3:未开赛取消预约")
     private Integer status;
 
     @ApiModelProperty(value = "手动提前结束或取消时的操作时间")

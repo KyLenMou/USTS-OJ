@@ -353,16 +353,44 @@ public class ProblemManager {
         if (cid == null) {
             cid = 0L;
         }
+        LastAcceptedCodeVO lastAcceptedCodeVO = new LastAcceptedCodeVO();
         QueryWrapper<Judge> judgeQueryWrapper = new QueryWrapper<>();
         judgeQueryWrapper.select("submit_id", "cid", "code", "username", "submit_time", "language")
                 .eq("uid", userRolesVo.getUid())
                 .eq("pid", pid)
                 .eq("cid", cid)
-                .eq("status", 0)
-                .orderByDesc("submit_id")
+                .eq("status", 0);
+        if (cid != 0L) {
+            Contest contest = contestEntityService.getById(cid);
+            if (contest == null) {
+                lastAcceptedCodeVO.setCode("");
+                return lastAcceptedCodeVO;
+            }
+            Date now = new Date();
+            if (contestVpManager != null && contestVpManager.getScheduledVp(contest, userRolesVo.getUid(), now) != null) {
+                lastAcceptedCodeVO.setCode("");
+                return lastAcceptedCodeVO;
+            }
+            ContestVp runningVp = contestVpManager != null ? contestVpManager.getRunningVp(contest, userRolesVo.getUid(), now) : null;
+            if (runningVp != null) {
+                judgeQueryWrapper.ge("submit_time", runningVp.getStartTime())
+                        .lt("submit_time", runningVp.getEndTime());
+                if (Objects.equals(contest.getType(), Constants.Contest.TYPE_OI.getCode())
+                        && contestVpManager.isVpSealed(contest, runningVp, now)) {
+                    Date vpSealStart = contestVpManager.getVpSealStartTime(contest, runningVp);
+                    if (vpSealStart != null) {
+                        judgeQueryWrapper.lt("submit_time", vpSealStart);
+                    }
+                }
+            } else if (Objects.equals(contest.getType(), Constants.Contest.TYPE_OI.getCode())
+                    && contestValidator.isSealRank(userRolesVo.getUid(), contest, false, SecurityUtils.getSubject().hasRole("root"))
+                    && contest.getSealRankTime() != null) {
+                judgeQueryWrapper.lt("submit_time", contest.getSealRankTime());
+            }
+        }
+        judgeQueryWrapper.orderByDesc("submit_id")
                 .last("limit 1");
         List<Judge> judgeList = judgeEntityService.list(judgeQueryWrapper);
-        LastAcceptedCodeVO lastAcceptedCodeVO = new LastAcceptedCodeVO();
         if (CollectionUtil.isNotEmpty(judgeList)) {
             Judge judge = judgeList.get(0);
             lastAcceptedCodeVO.setSubmitId(judge.getSubmitId());

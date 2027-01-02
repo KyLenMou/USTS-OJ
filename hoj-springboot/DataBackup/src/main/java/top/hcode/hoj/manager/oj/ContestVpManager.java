@@ -57,10 +57,16 @@ public class ContestVpManager {
     @Resource
     private RedisUtils redisUtils;
 
+    public boolean isContestUnsealed(Contest contest) {
+        return contest != null
+                && !(Boolean.TRUE.equals(contest.getSealRank()) && Boolean.FALSE.equals(contest.getAutoRealRank()));
+    }
+
     public boolean isContestVpEnabled(Contest contest) {
         return contest != null
                 && Objects.equals(contest.getStatus(), Constants.Contest.STATUS_ENDED.getCode())
-                && !Boolean.FALSE.equals(contest.getAllowVp());
+                && !Boolean.FALSE.equals(contest.getAllowVp())
+                && isContestUnsealed(contest);
     }
 
     public ContestVp getLatestValidVp(Long cid, String uid) {
@@ -214,6 +220,9 @@ public class ContestVpManager {
         if (Boolean.FALSE.equals(contest.getAllowVp())) {
             throw new StatusForbiddenException("该比赛未开放虚拟参赛功能！");
         }
+        if (!isContestUnsealed(contest)) {
+            throw new StatusForbiddenException("本场比赛尚未解封榜单，暂不支持虚拟参赛！");
+        }
         if (contest.getDuration() == null || contest.getDuration() <= 0) {
             throw new StatusFailException("该比赛时长异常，无法开启虚拟参赛！");
         }
@@ -271,13 +280,26 @@ public class ContestVpManager {
             }
 
             Date endTime = new Date(startTime.getTime() + contest.getDuration() * 1000L);
+            boolean isScheduledFuture = startTime.after(now);
 
-            UpdateWrapper<ContestVp> archiveWrapper = new UpdateWrapper<>();
-            archiveWrapper.eq("cid", contest.getId())
+            UpdateWrapper<ContestVp> cancelScheduledWrapper = new UpdateWrapper<>();
+            cancelScheduledWrapper.eq("cid", contest.getId())
                     .eq("uid", userRolesVo.getUid())
-                    .in("status", Arrays.asList(ContestVp.STATUS_NORMAL, ContestVp.STATUS_EARLY_ENDED))
-                    .set("status", ContestVp.STATUS_ARCHIVED);
-            contestVpEntityService.update(archiveWrapper);
+                    .eq("status", ContestVp.STATUS_NORMAL)
+                    .gt("start_time", now)
+                    .set("status", ContestVp.STATUS_CANCELLED)
+                    .set("actual_end_time", now);
+            contestVpEntityService.update(cancelScheduledWrapper);
+
+            if (!isScheduledFuture) {
+                UpdateWrapper<ContestVp> archiveWrapper = new UpdateWrapper<>();
+                archiveWrapper.eq("cid", contest.getId())
+                        .eq("uid", userRolesVo.getUid())
+                        .in("status", Arrays.asList(ContestVp.STATUS_NORMAL, ContestVp.STATUS_EARLY_ENDED))
+                        .le("start_time", now)
+                        .set("status", ContestVp.STATUS_ARCHIVED);
+                contestVpEntityService.update(archiveWrapper);
+            }
 
             ContestVp contestVp = new ContestVp()
                     .setCid(contest.getId())
@@ -315,10 +337,10 @@ public class ContestVpManager {
 
         Date now = new Date();
         if (now.before(vp.getStartTime())) {
-            vp.setStatus(ContestVp.STATUS_ARCHIVED)
+            vp.setStatus(ContestVp.STATUS_CANCELLED)
                     .setActualEndTime(now);
             contestVpEntityService.updateById(vp);
-            return null;
+            return getContestVpVO(contest, userRolesVo.getUid(), now);
         }
         if (now.before(vp.getEndTime())) {
             vp.setStatus(ContestVp.STATUS_EARLY_ENDED)

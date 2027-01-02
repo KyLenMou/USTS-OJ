@@ -35,6 +35,26 @@
     </select>
 
 
+    <sql id="isCompletedLatestVpSubmission">
+        EXISTS (
+            SELECT 1
+            FROM contest_record cr
+            INNER JOIN contest_vp vp ON cr.vp_id = vp.id
+            WHERE cr.cid = j.cid
+              AND cr.submit_id = j.submit_id
+              AND vp.status IN (0, 1)
+              AND (vp.status = 1 OR #{completedVpNow} >= vp.end_time)
+              AND vp.id = (
+                  SELECT MAX(vp2.id)
+                  FROM contest_vp vp2
+                  WHERE vp2.cid = vp.cid
+                    AND vp2.uid = vp.uid
+                    AND vp2.status IN (0, 1)
+                    AND #{completedVpNow} >= vp2.start_time
+              )
+        )
+    </sql>
+
     <select id="getContestJudgeList" resultType="top.hcode.hoj.pojo.vo.JudgeVO" useCache="true">
         select j.submit_id,j.submit_time,j.uid,j.username,cp.display_id,cp.display_title as title,
         j.status,j.share,j.time,j.memory,j.score,j.length,j.language,j.cid,j.cpid,j.judger,j.is_manual
@@ -97,10 +117,21 @@
                     </if>
                     <choose>
                         <when test="sealRankTime!=null and rule=='ACM'">
-                            AND (#{sealRankTime} > j.submit_time OR j.uid=#{sealTimeUid})
+                            AND (
+                                #{sealRankTime} > j.submit_time
+                                OR j.uid = #{sealTimeUid}
+                                <if test="completedVpNow != null">
+                                    OR <include refid="isCompletedLatestVpSubmission"/>
+                                </if>
+                            )
                         </when>
                         <when test="sealRankTime!=null and rule=='OI'">
-                            AND #{sealRankTime} > j.submit_time
+                            AND (
+                                #{sealRankTime} > j.submit_time
+                                <if test="completedVpNow != null">
+                                    OR <include refid="isCompletedLatestVpSubmission"/>
+                                </if>
+                            )
                         </when>
                     </choose>
                 </otherwise>

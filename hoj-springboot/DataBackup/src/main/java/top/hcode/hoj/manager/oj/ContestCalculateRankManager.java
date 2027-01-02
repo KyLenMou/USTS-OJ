@@ -1,5 +1,6 @@
 package top.hcode.hoj.manager.oj;
 
+import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.date.DateUnit;
 import cn.hutool.core.date.DateUtil;
 import cn.hutool.json.JSONObject;
@@ -169,25 +170,27 @@ public class ContestCalculateRankManager {
                                                        Date replayNow,
                                                        boolean includeVp) {
         boolean isVpReplay = activeRunningVp != null;
+        Date current = replayNow != null ? replayNow : new Date();
         boolean isMergedVpView = !isVpReplay
                 && includeVp
                 && !isOpenSealRank
-                && Objects.equals(contest.getStatus(), Constants.Contest.STATUS_ENDED.getCode())
-                && !Boolean.FALSE.equals(contest.getAllowVp());
+                && (contestVpManager != null
+                    ? contestVpManager.isContestVpEnabled(contest)
+                    : (Objects.equals(contest.getStatus(), Constants.Contest.STATUS_ENDED.getCode())
+                        && !Boolean.FALSE.equals(contest.getAllowVp())));
 
         List<ACMContestRankVO> orderResultList;
         if (isVpReplay) {
-            Date current = replayNow != null ? replayNow : new Date();
             long elapsedSec = contestVpManager.getElapsedSeconds(contest, activeRunningVp, current);
             long sealOffset = contestVpManager.getSealOffsetSeconds(contest);
             boolean isVpSealed = sealOffset >= 0 && elapsedSec >= sealOffset;
             Long minSealRankTime = isVpSealed ? sealOffset : null;
             Long maxSealRankTime = isVpSealed ? contest.getDuration() + 1L : null;
             orderResultList = getACMOrderRank(contest, isVpSealed, minSealRankTime, maxSealRankTime,
-                    externalCidList, false, activeRunningVp, elapsedSec, false);
+                    externalCidList, false, activeRunningVp, elapsedSec, false, current);
         } else if (isMergedVpView) {
             orderResultList = getACMOrderRank(contest, false, null, null,
-                    externalCidList, isContainsAfterContestJudge, null, null, true);
+                    externalCidList, isContainsAfterContestJudge, null, null, true, current);
         } else if (useCache) {
             String key;
             if (isContainsAfterContestJudge) {
@@ -204,7 +207,7 @@ public class ContestCalculateRankManager {
                     maxSealRankTime = contest.getDuration();
                 }
                 orderResultList = getACMOrderRank(contest, isOpenSealRank, minSealRankTime, maxSealRankTime,
-                        externalCidList, isContainsAfterContestJudge, null, null, false);
+                        externalCidList, isContainsAfterContestJudge, null, null, false, current);
                 redisUtils.set(key, orderResultList, cacheTime);
             }
         } else {
@@ -215,7 +218,7 @@ public class ContestCalculateRankManager {
                 maxSealRankTime = contest.getDuration();
             }
             orderResultList = getACMOrderRank(contest, isOpenSealRank, minSealRankTime, maxSealRankTime,
-                    externalCidList, isContainsAfterContestJudge, null, null, false);
+                    externalCidList, isContainsAfterContestJudge, null, null, false, current);
         }
 
         HashMap<String, Boolean> starAccountMap = starAccountToMap(contest.getStarAccount());
@@ -306,11 +309,11 @@ public class ContestCalculateRankManager {
 
             if (!StringUtils.isEmpty(currentUserId) && currentACMRankVo.getUid().equals(currentUserId)) {
                 if (!isVpReplay || isVpRow) {
-                    currentUserTopList.add(currentACMRankVo);
+                    currentUserTopList.add(BeanUtil.copyProperties(currentACMRankVo, ACMContestRankVO.class).setIsPinned(true));
                 }
             }
             if (concernedSet.contains(currentACMRankVo.getUid())) {
-                concernedTopList.add(currentACMRankVo);
+                concernedTopList.add(BeanUtil.copyProperties(currentACMRankVo, ACMContestRankVO.class).setIsPinned(true));
             }
         }
 
@@ -329,7 +332,8 @@ public class ContestCalculateRankManager {
                                                    Boolean isContainsAfterContestJudge,
                                                    ContestVp activeRunningVp,
                                                    Long replayElapsedSec,
-                                                   boolean includeAllValidVp) {
+                                                   boolean includeAllValidVp,
+                                                   Date now) {
         List<ContestRecordVO> officialRecords = contestRecordEntityService.getACMContestRecord(contest.getUid(),
                 contest.getId(),
                 externalCidList,
@@ -362,13 +366,13 @@ public class ContestCalculateRankManager {
         // VP 记录有意不过滤超管与比赛创建者，允许管理员/出题人赛后体验 VP 且不影响正式榜名次、一血与奖项
         if (activeRunningVp != null) {
             List<ContestRecordVO> vpRecords = contestRecordEntityService.getVpACMContestRecord(
-                    contest.getId(), activeRunningVp.getId(), replayElapsedSec);
+                    contest.getId(), activeRunningVp.getId(), replayElapsedSec, now);
             if (!CollectionUtils.isEmpty(vpRecords)) {
                 combinedRecords.addAll(vpRecords);
             }
         } else if (includeAllValidVp) {
             List<ContestRecordVO> vpRecords = contestRecordEntityService.getVpACMContestRecord(
-                    contest.getId(), null, contest.getDuration());
+                    contest.getId(), null, contest.getDuration(), now);
             if (!CollectionUtils.isEmpty(vpRecords)) {
                 combinedRecords.addAll(vpRecords);
             }
@@ -510,22 +514,24 @@ public class ContestCalculateRankManager {
                                                      Date replayNow,
                                                      boolean includeVp) {
         boolean isVpReplay = activeRunningVp != null;
+        Date current = replayNow != null ? replayNow : new Date();
         boolean isMergedVpView = !isVpReplay
                 && includeVp
                 && !isOpenSealRank
-                && Objects.equals(contest.getStatus(), Constants.Contest.STATUS_ENDED.getCode())
-                && !Boolean.FALSE.equals(contest.getAllowVp());
+                && (contestVpManager != null
+                    ? contestVpManager.isContestVpEnabled(contest)
+                    : (Objects.equals(contest.getStatus(), Constants.Contest.STATUS_ENDED.getCode())
+                        && !Boolean.FALSE.equals(contest.getAllowVp())));
 
         List<OIContestRankVO> orderResultList;
         if (isVpReplay) {
-            Date current = replayNow != null ? replayNow : new Date();
             long elapsedSec = contestVpManager.getElapsedSeconds(contest, activeRunningVp, current);
             long sealOffset = contestVpManager.getSealOffsetSeconds(contest);
             boolean isVpSealed = sealOffset >= 0 && elapsedSec >= sealOffset;
             long maxVisibleTime = isVpSealed ? (sealOffset - 1L) : elapsedSec;
-            orderResultList = getOIOrderRank(contest, externalCidList, false, false, activeRunningVp, maxVisibleTime, false);
+            orderResultList = getOIOrderRank(contest, externalCidList, false, false, activeRunningVp, maxVisibleTime, false, current);
         } else if (isMergedVpView) {
-            orderResultList = getOIOrderRank(contest, externalCidList, false, isContainsAfterContestJudge, null, null, true);
+            orderResultList = getOIOrderRank(contest, externalCidList, false, isContainsAfterContestJudge, null, null, true, current);
         } else if (useCache) {
             String key;
             if (isContainsAfterContestJudge) {
@@ -535,11 +541,11 @@ public class ContestCalculateRankManager {
             }
             orderResultList = (List<OIContestRankVO>) redisUtils.get(key);
             if (orderResultList == null) {
-                orderResultList = getOIOrderRank(contest, externalCidList, isOpenSealRank, isContainsAfterContestJudge, null, null, false);
+                orderResultList = getOIOrderRank(contest, externalCidList, isOpenSealRank, isContainsAfterContestJudge, null, null, false, current);
                 redisUtils.set(key, orderResultList, cacheTime);
             }
         } else {
-            orderResultList = getOIOrderRank(contest, externalCidList, isOpenSealRank, isContainsAfterContestJudge, null, null, false);
+            orderResultList = getOIOrderRank(contest, externalCidList, isOpenSealRank, isContainsAfterContestJudge, null, null, false, current);
         }
 
         HashMap<String, Boolean> starAccountMap = starAccountToMap(contest.getStarAccount());
@@ -632,11 +638,11 @@ public class ContestCalculateRankManager {
 
             if (!StringUtils.isEmpty(currentUserId) && currentOIRankVo.getUid().equals(currentUserId)) {
                 if (!isVpReplay || isVpRow) {
-                    currentUserTopList.add(currentOIRankVo);
+                    currentUserTopList.add(BeanUtil.copyProperties(currentOIRankVo, OIContestRankVO.class).setIsPinned(true));
                 }
             }
             if (concernedSet.contains(currentOIRankVo.getUid())) {
-                concernedTopList.add(currentOIRankVo);
+                concernedTopList.add(BeanUtil.copyProperties(currentOIRankVo, OIContestRankVO.class).setIsPinned(true));
             }
         }
 
@@ -653,7 +659,8 @@ public class ContestCalculateRankManager {
                                                  Boolean isContainsAfterContestJudge,
                                                  ContestVp activeRunningVp,
                                                  Long maxVisibleTime,
-                                                 boolean includeAllValidVp) {
+                                                 boolean includeAllValidVp,
+                                                 Date now) {
         List<ContestRecordVO> officialRecords;
         if (activeRunningVp != null) {
             officialRecords = contestRecordEntityService.getOIContestRecordUpToTime(contest, externalCidList, maxVisibleTime);
@@ -690,13 +697,13 @@ public class ContestCalculateRankManager {
         // VP 记录有意不过滤超管与比赛创建者，允许管理员/出题人赛后体验 VP 且不影响正式榜名次与奖项
         if (activeRunningVp != null) {
             List<ContestRecordVO> vpRecords = contestRecordEntityService.getVpOIContestRecord(
-                    contest, activeRunningVp.getId(), maxVisibleTime);
+                    contest, activeRunningVp.getId(), maxVisibleTime, now);
             if (!CollectionUtils.isEmpty(vpRecords)) {
                 combinedRecords.addAll(vpRecords);
             }
         } else if (includeAllValidVp) {
             List<ContestRecordVO> vpRecords = contestRecordEntityService.getVpOIContestRecord(
-                    contest, null, contest.getDuration());
+                    contest, null, contest.getDuration(), now);
             if (!CollectionUtils.isEmpty(vpRecords)) {
                 combinedRecords.addAll(vpRecords);
             }

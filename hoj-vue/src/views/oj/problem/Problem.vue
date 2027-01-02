@@ -909,6 +909,7 @@
 
 <script>
 import { mapGetters, mapActions } from "vuex";
+import moment from "moment";
 import storage from "@/common/storage";
 import utils from "@/common/utils";
 import {
@@ -1006,6 +1007,7 @@ export default {
       guideNodeId: null,
       guideContextNode: null,
       guideJustLit: false,
+      contestTimer: null,
     };
   },
   created() {
@@ -1338,9 +1340,37 @@ export default {
       } catch (e) {
       }
     },
+    ensureFullScreenContestTimer() {
+      if (this.$route.name !== "ContestFullProblemDetails") {
+        this.clearFullScreenContestTimer();
+        return;
+      }
+      const contestActive =
+        this.contest &&
+        this.contest.endTime &&
+        moment(this.contest.endTime).isAfter(this.$store.state.contest.now);
+      if (
+        (contestActive || this.isVpScheduled || this.isVpRunning) &&
+        !this.contestTimer
+      ) {
+        this.contestTimer = setInterval(() => {
+          this.$store.commit("nowAdd1s");
+        }, 1000);
+      }
+    },
+    clearFullScreenContestTimer() {
+      if (this.contestTimer) {
+        clearInterval(this.contestTimer);
+        this.contestTimer = null;
+      }
+    },
     init(fromSubmission = false) {
-      if(this.$route.name === "ContestFullProblemDetails"){
-        this.$store.dispatch('getContest');
+      if (this.$route.name === "ContestFullProblemDetails") {
+        this.$store.dispatch("getContest").then(() => {
+          this.ensureFullScreenContestTimer();
+        });
+      } else {
+        this.clearFullScreenContestTimer();
       }
       this.openFocusMode = utils.isFocusModePage(this.$route.name);
       this.contestID = this.$route.params.contestID || 0;
@@ -1918,6 +1948,8 @@ export default {
       "contestRuleType",
       "ContestRealTimePermission",
       "contestStatus",
+      "vpStatus",
+      "isVpScheduled",
       "isVpRunning",
       "isAuthenticated",
       "canSubmit",
@@ -2056,9 +2088,14 @@ export default {
   beforeRouteLeave(to, from, next) {
     this.beforeLeaveDo(from.params.contestID)
     if(this.$route.name === "ContestFullProblemDetails"){
+      this.clearFullScreenContestTimer();
       this.$store.commit('clearContest');
     }
     next();
+  },
+  beforeDestroy() {
+    clearTimeout(this.refreshStatus);
+    this.clearFullScreenContestTimer();
   },
   beforeRouteUpdate (to, from, next) {
     this.beforeLeaveDo(from.params.contestID)
@@ -2088,6 +2125,28 @@ export default {
     },
     activeName() {
       this.resizeWatchHeight();
+    },
+    vpStatus(newVal, oldVal) {
+      if (this.$route.name !== "ContestFullProblemDetails") {
+        return;
+      }
+      if (
+        oldVal === CONTEST_STATUS.SCHEDULED &&
+        newVal === CONTEST_STATUS.RUNNING
+      ) {
+        myMessage.success(this.$i18n.t("m.VP_Started_Toast"));
+        this.init();
+        if (this.showProblemHorizontalMenu && this.$refs.problemHorizontalMenu) {
+          this.$refs.problemHorizontalMenu.getFullScreenProblemList();
+        }
+      } else if (
+        oldVal === CONTEST_STATUS.RUNNING &&
+        newVal === CONTEST_STATUS.ENDED
+      ) {
+        this.clearFullScreenContestTimer();
+        this.$store.commit("changeIncludeVp", { value: true });
+        myMessage.info(this.$i18n.t("m.VP_Ended_Toast"));
+      }
     },
   },
 };

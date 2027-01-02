@@ -293,7 +293,7 @@ CREATE TABLE `contest_vp` (
   `uid` varchar(32) NOT NULL COMMENT '用户UUID',
   `start_time` datetime NOT NULL COMMENT 'VP开始时间（支持立即开始或预约未来时间）',
   `end_time` datetime NOT NULL COMMENT 'VP计划结束时间（start_time + contest.duration）',
-  `status` tinyint(4) NOT NULL DEFAULT '0' COMMENT '0:正常(待开赛/进行中/自然结束), 1:手动提前结束, 2:已取消或重开归档',
+  `status` tinyint(4) NOT NULL DEFAULT '0' COMMENT '0:正常(待开赛/进行中/自然结束), 1:手动提前结束, 2:重开归档, 3:未开赛取消预约',
   `actual_end_time` datetime DEFAULT NULL COMMENT '手动提前结束时的实际结束时间',
   `gmt_create` datetime DEFAULT CURRENT_TIMESTAMP,
   `gmt_modified` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

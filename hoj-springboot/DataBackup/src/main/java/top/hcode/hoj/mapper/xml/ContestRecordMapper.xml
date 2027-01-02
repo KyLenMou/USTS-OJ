@@ -116,6 +116,28 @@
         ORDER BY cr.time ASC, cr.id ASC
     </select>
 
+    <sql id="vpSessionVisibilityFilter">
+        <choose>
+            <when test="vpId != null">
+                AND cr.vp_id = #{vpId}
+                AND vp.status IN (0, 1)
+            </when>
+            <otherwise>
+                AND (vp.status = 1 OR #{now} >= vp.end_time)
+                AND vp.id IN (
+                    SELECT latest_vp.max_id FROM (
+                        SELECT MAX(id) AS max_id
+                        FROM contest_vp
+                        WHERE cid = #{cid}
+                          AND status IN (0, 1)
+                          AND #{now} >= start_time
+                        GROUP BY uid
+                    ) latest_vp
+                )
+            </otherwise>
+        </choose>
+    </sql>
+
     <sql id="vpOiRecordFilter">
         cr.cid = #{cid}
         AND cr.vp_id IS NOT NULL
@@ -142,10 +164,7 @@
             cr.cid = #{cid}
             AND cr.vp_id IS NOT NULL
             AND cr.status IS NOT NULL
-            AND vp.status IN (0, 1)
-            <if test="vpId != null">
-                AND cr.vp_id = #{vpId}
-            </if>
+            <include refid="vpSessionVisibilityFilter"/>
             <if test="maxTime != null">
                 AND cr.time BETWEEN 0 AND #{maxTime}
             </if>
@@ -166,8 +185,11 @@
         FROM
         (SELECT cr.vp_id,cr.uid,cr.pid,cr.cpid,MAX(cr.time) AS time
          FROM contest_record cr
-         INNER JOIN contest_vp vp ON cr.vp_id = vp.id AND vp.status IN (0, 1)
-         <where><include refid="vpOiRecordFilter"/></where>
+         INNER JOIN contest_vp vp ON cr.vp_id = vp.id
+         <where>
+             <include refid="vpOiRecordFilter"/>
+             <include refid="vpSessionVisibilityFilter"/>
+         </where>
          GROUP BY cr.vp_id,cr.uid,cr.pid,cr.cpid) t
         INNER JOIN contest_record cr ON t.vp_id = cr.vp_id AND t.uid = cr.uid AND t.pid = cr.pid AND t.cpid = cr.cpid AND t.time = cr.time
         INNER JOIN user_info u ON u.uuid = cr.uid
@@ -184,8 +206,11 @@
         FROM
         (SELECT cr.vp_id,cr.uid,cr.pid,cr.cpid,MAX(COALESCE(cr.score, 0)) AS score
          FROM contest_record cr
-         INNER JOIN contest_vp vp ON cr.vp_id = vp.id AND vp.status IN (0, 1)
-         <where><include refid="vpOiRecordFilter"/></where>
+         INNER JOIN contest_vp vp ON cr.vp_id = vp.id
+         <where>
+             <include refid="vpOiRecordFilter"/>
+             <include refid="vpSessionVisibilityFilter"/>
+         </where>
          GROUP BY cr.vp_id,cr.uid,cr.pid,cr.cpid) t
         INNER JOIN contest_record cr ON t.vp_id = cr.vp_id AND t.uid = cr.uid AND t.pid = cr.pid AND t.cpid = cr.cpid AND t.score = COALESCE(cr.score, 0)
         INNER JOIN user_info u ON u.uuid = cr.uid

@@ -376,16 +376,31 @@ public class JudgeManager {
                     judge.setMemory(null);
                     judge.setLength(null);
                     judge.setErrorMessage("The contest is in progress. You are not allowed to view other people's error information.");
-                } else if (contest.getType().intValue() == Constants.Contest.TYPE_OI.getCode()
-                        && contestVpManager.isVpSealed(contest, runningVp, now)) {
-                    Date vpSealStart = contestVpManager.getVpSealStartTime(contest, runningVp);
-                    if (vpSealStart != null && judge.getSubmitTime() != null && !judge.getSubmitTime().before(vpSealStart)) {
-                        submissionInfoVo.setSubmission(new Judge().setStatus(Constants.Judge.STATUS_SUBMITTED_UNKNOWN_RESULT.getStatus()));
-                        return submissionInfoVo;
+                } else {
+                    if (judge.getSubmitTime() == null
+                            || judge.getSubmitTime().before(runningVp.getStartTime())
+                            || !judge.getSubmitTime().before(runningVp.getEndTime())) {
+                        throw new StatusAccessDeniedException("虚拟参赛进行中，暂不可查看本次虚拟参赛之外的历史提交详情！");
+                    }
+                    if (contest.getType().intValue() == Constants.Contest.TYPE_OI.getCode()
+                            && contestVpManager.isVpSealed(contest, runningVp, now)) {
+                        Date vpSealStart = contestVpManager.getVpSealStartTime(contest, runningVp);
+                        if (vpSealStart != null && !judge.getSubmitTime().before(vpSealStart)) {
+                            submissionInfoVo.setSubmission(new Judge().setStatus(Constants.Judge.STATUS_SUBMITTED_UNKNOWN_RESULT.getStatus()));
+                            return submissionInfoVo;
+                        }
                     }
                 }
             } else if (!isRoot && !userRolesVo.getUid().equals(contest.getUid())
                     && !(judge.getGid() != null && groupValidator.isGroupRoot(userRolesVo.getUid(), judge.getGid()))) {
+                if (!userRolesVo.getUid().equals(judge.getUid())
+                        && contestVpManager != null
+                        && judge.getSubmitTime() != null
+                        && contest.getEndTime() != null
+                        && !judge.getSubmitTime().before(contest.getEndTime())
+                        && contestVpManager.getRunningVp(contest, judge.getUid(), now) != null) {
+                    throw new StatusAccessDeniedException("该选手正在进行虚拟参赛，暂不可查看其提交详情！");
+                }
                 // 如果是比赛,那么还需要判断是否为封榜,比赛管理员和超级管理员可以有权限查看(ACM题目除外)
                 if (contest.getType().intValue() == Constants.Contest.TYPE_OI.getCode()
                         && contestValidator.isSealRank(userRolesVo.getUid(), contest, true, false)) {
@@ -606,10 +621,15 @@ public class JudgeManager {
             Date officialCutoff = contestVpManager.getOfficialReplayCutoffTime(contest, runningVp, now);
             HashMap<Long, Object> result = new HashMap<>();
             for (Judge judge : judgeList) {
-                if (!judge.getUid().equals(userRolesVo.getUid())
-                        && (judge.getSubmitTime() == null
-                            || judge.getSubmitTime().before(contest.getStartTime())
-                            || !judge.getSubmitTime().before(officialCutoff))) {
+                if (judge.getUid().equals(userRolesVo.getUid())) {
+                    if (judge.getSubmitTime() == null
+                            || judge.getSubmitTime().before(runningVp.getStartTime())
+                            || !judge.getSubmitTime().before(runningVp.getEndTime())) {
+                        continue;
+                    }
+                } else if (judge.getSubmitTime() == null
+                        || judge.getSubmitTime().before(contest.getStartTime())
+                        || !judge.getSubmitTime().before(officialCutoff)) {
                     continue;
                 }
                 judge.setCode(null);
@@ -648,6 +668,15 @@ public class JudgeManager {
         List<Judge> judgeList = judgeEntityService.list(queryWrapper);
         HashMap<Long, Object> result = new HashMap<>();
         for (Judge judge : judgeList) {
+            if (!isContestAdmin
+                    && !judge.getUid().equals(userRolesVo.getUid())
+                    && contestVpManager != null
+                    && judge.getSubmitTime() != null
+                    && contest.getEndTime() != null
+                    && !judge.getSubmitTime().before(contest.getEndTime())
+                    && contestVpManager.getRunningVp(contest, judge.getUid(), now) != null) {
+                continue;
+            }
             judge.setCode(null);
             judge.setDisplayPid(null);
             judge.setErrorMessage(null);
@@ -714,6 +743,11 @@ public class JudgeManager {
                 if (!judge.getUid().equals(userRolesVo.getUid())) {
                     return null;
                 }
+                if (judge.getSubmitTime() == null
+                        || judge.getSubmitTime().before(runningVp.getStartTime())
+                        || !judge.getSubmitTime().before(runningVp.getEndTime())) {
+                    return null;
+                }
                 if (contest.getType().intValue() == Constants.Contest.TYPE_ACM.getCode()) {
                     return null;
                 }
@@ -730,6 +764,14 @@ public class JudgeManager {
                     // 如果不是比赛管理员 需要受到规则限制
                     if (!contest.getUid().equals(userRolesVo.getUid()) ||
                             (contest.getIsGroup() && !groupValidator.isGroupRoot(userRolesVo.getUid(), contest.getGid()))) {
+                        if (!judge.getUid().equals(userRolesVo.getUid())
+                                && contestVpManager != null
+                                && judge.getSubmitTime() != null
+                                && contest.getEndTime() != null
+                                && !judge.getSubmitTime().before(contest.getEndTime())
+                                && contestVpManager.getRunningVp(contest, judge.getUid(), now) != null) {
+                            return null;
+                        }
                         // ACM比赛期间强制禁止查看,比赛管理员除外（赛后恢复正常）
                         if (contest.getType().intValue() == Constants.Contest.TYPE_ACM.getCode()) {
                             if (contest.getStatus().intValue() == Constants.Contest.STATUS_RUNNING.getCode()) {

@@ -34,8 +34,8 @@ public interface ContestRecordEntityService extends IService<ContestRecord> {
 
     List<ContestRecordVO> getOIContestRecordUpToTime(Contest contest, List<Integer> externalCidList, Long maxTime);
 
-    List<ContestRecordVO> getVpACMContestRecord(Long cid, Long vpId, Long maxTime);
+    List<ContestRecordVO> getVpACMContestRecord(Long cid, Long vpId, Long maxTime, Date now);
 
-    List<ContestRecordVO> getVpOIContestRecord(Contest contest, Long vpId, Long maxTime);
+    List<ContestRecordVO> getVpOIContestRecord(Contest contest, Long vpId, Long maxTime, Date now);
 
 }

@@ -135,7 +135,8 @@ public class ContestManager {
         // 设置当前服务器系统时间
         Date now = new Date();
         contestInfo.setNow(now);
-        contestInfo.setAllowVp(!Boolean.FALSE.equals(contest.getAllowVp()));
+        contestInfo.setAllowVp(!Boolean.FALSE.equals(contest.getAllowVp())
+                && (contestVpManager == null || contestVpManager.isContestUnsealed(contest)));
         if (userRolesVo != null && contestVpManager != null) {
             contestInfo.setVpInfo(contestVpManager.getContestVpVO(contest, userRolesVo.getUid(), now));
         }
@@ -339,6 +340,8 @@ public class ContestManager {
         if (runningVp != null) {
             queryWrapper.ge("submit_time", runningVp.getStartTime())
                     .lt("submit_time", runningVp.getEndTime());
+        } else if (!Boolean.TRUE.equals(contest.getAllowEndSubmit())) {
+            queryWrapper.lt("submit_time", contest.getEndTime());
         }
 
         boolean isACMContest = contest.getType().intValue() == Constants.Contest.TYPE_ACM.getCode();
@@ -493,6 +496,9 @@ public class ContestManager {
         // 获取题目的提交记录
         ProblemCountVO problemCount = judgeEntityService.getContestProblemCount(contestProblem.getPid(), contestProblem.getId(),
                 contestProblem.getCid(), contest.getStartTime(), sealRankTime, superAdminUidList);
+        if (runningVp != null) {
+            mergeUserVpSingleProblemCount(problemCount, contest, contestProblem.getId(), runningVp, userRolesVo.getUid(), now);
+        }
 
         // 获取题目的代码模板
         QueryWrapper<CodeTemplate> codeTemplateQueryWrapper = new QueryWrapper<>();
@@ -581,7 +587,8 @@ public class ContestManager {
                     completeProblemID,
                     runningVp.getStartTime(),
                     runningVp.getEndTime(),
-                    vpSealStartTime);
+                    vpSealStartTime,
+                    null);
             if (contestJudgeList.getTotal() > 0) {
                 contestJudgeList.getRecords().forEach(judgeVo -> {
                     if (!judgeVo.getUid().equals(userRolesVo.getUid())) {
@@ -600,9 +607,10 @@ public class ContestManager {
         }
 
         Date sealRankTime = null;
+        boolean isOfficialSealed = contestValidator.isSealRank(userRolesVo.getUid(), contest, true, isRoot);
 
         // 需要判断是否需要封榜
-        if (contestValidator.isSealRank(userRolesVo.getUid(), contest, true, isRoot)) {
+        if (isOfficialSealed) {
             sealRankTime = contest.getSealRankTime();
         } else {
             isContainsContestEndJudge = Objects.equals(contest.getAllowEndSubmit(), true)
@@ -612,6 +620,11 @@ public class ContestManager {
                 sealRankTime = contest.getEndTime();
             }
         }
+        Date completedVpNow = (!isOfficialSealed
+                && !beforeContestSubmit
+                && contestVpManager != null
+                && contestVpManager.isContestVpEnabled(contest))
+                ? now : null;
         // OI比赛封榜期间不更新，ACM比赛封榜期间可看到自己的提交，但是其它人的不可见
         contestJudgeList = judgeEntityService.getContestJudgeList(limit,
                 currentPage,
@@ -625,7 +638,11 @@ public class ContestManager {
                 contest.getStartTime(),
                 sealRankTime,
                 userRolesVo.getUid(),
-                completeProblemID);
+                completeProblemID,
+                null,
+                null,
+                null,
+                completedVpNow);
 
         if (contestJudgeList.getTotal() == 0) { // 未查询到一条数据
             return contestJudgeList;
@@ -812,6 +829,12 @@ public class ContestManager {
 
     }
 
+    private Date getVpCountCutoff(Contest contest, ContestVp runningVp, Date now) {
+        return contestVpManager.isVpSealed(contest, runningVp, now)
+                ? contestVpManager.getVpSealStartTime(contest, runningVp)
+                : new Date(now.getTime() + 1000L);
+    }
+
     private void mergeUserVpProblemCounts(List<ContestProblemVO> problemList,
                                           Contest contest,
                                           ContestVp runningVp,
@@ -820,9 +843,7 @@ public class ContestManager {
         if (CollectionUtil.isEmpty(problemList)) {
             return;
         }
-        Date vpCountCutoff = contestVpManager.isVpSealed(contest, runningVp, now)
-                ? contestVpManager.getVpSealStartTime(contest, runningVp)
-                : new Date(now.getTime() + 1000L);
+        Date vpCountCutoff = getVpCountCutoff(contest, runningVp, now);
         if (vpCountCutoff == null || !vpCountCutoff.after(runningVp.getStartTime())) {
             return;
         }
@@ -855,6 +876,69 @@ public class ContestManager {
             }
             if (addAc > 0) {
                 vo.setAc((vo.getAc() == null ? 0 : vo.getAc()) + addAc);
+            }
+        }
+    }
+
+    private void mergeUserVpSingleProblemCount(ProblemCountVO problemCount,
+                                               Contest contest,
+                                               Long cpid,
+                                               ContestVp runningVp,
+                                               String uid,
+                                               Date now) {
+        if (problemCount == null || cpid == null) {
+            return;
+        }
+        Date vpCountCutoff = getVpCountCutoff(contest, runningVp, now);
+        if (vpCountCutoff == null || !vpCountCutoff.after(runningVp.getStartTime())) {
+            return;
+        }
+        QueryWrapper<Judge> queryWrapper = new QueryWrapper<>();
+        queryWrapper.select("status")
+                .eq("cid", contest.getId())
+                .eq("cpid", cpid)
+                .eq("uid", uid)
+                .ge("submit_time", runningVp.getStartTime())
+                .lt("submit_time", vpCountCutoff);
+        List<Judge> vpJudges = judgeEntityService.list(queryWrapper);
+        if (CollectionUtil.isEmpty(vpJudges)) {
+            return;
+        }
+        for (Judge j : vpJudges) {
+            problemCount.setTotal((problemCount.getTotal() == null ? 0 : problemCount.getTotal()) + 1);
+            if (j.getStatus() == null) {
+                continue;
+            }
+            switch (j.getStatus()) {
+                case -3:
+                    problemCount.setPe((problemCount.getPe() == null ? 0 : problemCount.getPe()) + 1);
+                    break;
+                case -2:
+                    problemCount.setCe((problemCount.getCe() == null ? 0 : problemCount.getCe()) + 1);
+                    break;
+                case -1:
+                    problemCount.setWa((problemCount.getWa() == null ? 0 : problemCount.getWa()) + 1);
+                    break;
+                case 0:
+                    problemCount.setAc((problemCount.getAc() == null ? 0 : problemCount.getAc()) + 1);
+                    break;
+                case 1:
+                    problemCount.setTle((problemCount.getTle() == null ? 0 : problemCount.getTle()) + 1);
+                    break;
+                case 2:
+                    problemCount.setMle((problemCount.getMle() == null ? 0 : problemCount.getMle()) + 1);
+                    break;
+                case 3:
+                    problemCount.setRe((problemCount.getRe() == null ? 0 : problemCount.getRe()) + 1);
+                    break;
+                case 4:
+                    problemCount.setSe((problemCount.getSe() == null ? 0 : problemCount.getSe()) + 1);
+                    break;
+                case 8:
+                    problemCount.setPa((problemCount.getPa() == null ? 0 : problemCount.getPa()) + 1);
+                    break;
+                default:
+                    break;
             }
         }
     }

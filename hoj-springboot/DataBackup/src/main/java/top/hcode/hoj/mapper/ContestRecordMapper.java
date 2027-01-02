@@ -7,6 +7,7 @@ import org.springframework.stereotype.Repository;
 import top.hcode.hoj.pojo.entity.contest.ContestRecord;
 import top.hcode.hoj.pojo.vo.ContestRecordVO;
 
+import java.util.Date;
 import java.util.List;
 
 /**
@@ -45,13 +46,16 @@ public interface ContestRecordMapper extends BaseMapper<ContestRecord> {
 
     List<ContestRecordVO> getVpACMContestRecord(@Param("cid") Long cid,
                                                 @Param("vpId") Long vpId,
-                                                @Param("maxTime") Long maxTime);
+                                                @Param("maxTime") Long maxTime,
+                                                @Param("now") Date now);
 
     List<ContestRecordVO> getVpOIContestRecordByRecentSubmission(@Param("cid") Long cid,
                                                                  @Param("vpId") Long vpId,
-                                                                 @Param("maxTime") Long maxTime);
+                                                                 @Param("maxTime") Long maxTime,
+                                                                 @Param("now") Date now);
 
     List<ContestRecordVO> getVpOIContestRecordByHighestSubmission(@Param("cid") Long cid,
                                                                   @Param("vpId") Long vpId,
-                                                                  @Param("maxTime") Long maxTime);
+                                                                  @Param("maxTime") Long maxTime,
+                                                                  @Param("now") Date now);
 }

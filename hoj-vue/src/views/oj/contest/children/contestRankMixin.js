@@ -63,6 +63,9 @@ export default {
         finalShowName = username;
       }
       return finalShowName;
+    },
+    getChartRankRows(rankData) {
+      return (rankData || []).filter((row) => !row.isPinned).slice(0, 10);
     }
   },
   computed: {
@@ -121,22 +124,6 @@ export default {
     },
     refreshDisabled () {
       return this.contest.status == CONTEST_STATUS.ENDED && !this.isVpRunning
-    },
-    pinnedTopOffset () {
-      return function (rankData) {
-        let offset = this.concernedList.length || 0;
-        if (rankData.length > 0 && rankData[0].uid == this.userInfo.uid) {
-          offset++;
-          if (
-            rankData.length >= 4 &&
-            rankData[1].uid == this.userInfo.uid &&
-            Boolean(rankData[0].isVp) !== Boolean(rankData[1].isVp)
-          ) {
-            offset++;
-          }
-        }
-        return offset;
-      };
     }
   },
   beforeDestroy () {

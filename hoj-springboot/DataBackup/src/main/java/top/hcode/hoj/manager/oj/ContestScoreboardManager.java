@@ -43,6 +43,20 @@ public class ContestScoreboardManager {
     @Resource
     private ContestRankManager contestRankManager;
 
+    @Resource
+    private ContestVpManager contestVpManager;
+
+    private void validateOutsideScoreboardVpAccess(Contest contest, AccountProfile userRolesVo, Date now) throws StatusForbiddenException {
+        if (userRolesVo != null && contest != null && contestVpManager != null) {
+            if (contestVpManager.getScheduledVp(contest, userRolesVo.getUid(), now) != null) {
+                throw new StatusForbiddenException("您已预约本场比赛虚拟参赛，请等待开赛或取消预约后再访问外榜！");
+            }
+            if (contestVpManager.getRunningVp(contest, userRolesVo.getUid(), now) != null) {
+                throw new StatusForbiddenException("虚拟参赛进行中，请前往比赛页查看模拟回放榜单，暂不可访问正式赛外榜！");
+            }
+        }
+    }
+
     public ContestOutsideInfoVO getContestOutsideInfo(Long cid) throws StatusNotFoundException, StatusForbiddenException {
 
         ContestVO contestInfo = contestEntityService.getContestInfoById(cid);
@@ -60,7 +74,19 @@ public class ContestScoreboardManager {
             throw new StatusForbiddenException("本场比赛正在筹备中，禁止访问外榜！");
         }
 
-        contestInfo.setNow(new Date());
+        Contest contest = contestEntityService.getById(cid);
+        AccountProfile userRolesVo = (AccountProfile) SecurityUtils.getSubject().getPrincipal();
+        Date now = new Date();
+        validateOutsideScoreboardVpAccess(contest, userRolesVo, now);
+
+        contestInfo.setNow(now);
+        if (contest != null) {
+            contestInfo.setAllowVp(!Boolean.FALSE.equals(contest.getAllowVp())
+                    && (contestVpManager == null || contestVpManager.isContestUnsealed(contest)));
+            if (userRolesVo != null && contestVpManager != null) {
+                contestInfo.setVpInfo(contestVpManager.getContestVpVO(contest, userRolesVo.getUid(), now));
+            }
+        }
         ContestOutsideInfoVO contestOutsideInfoVO = new ContestOutsideInfoVO();
         contestOutsideInfoVO.setContest(contestInfo);
 
@@ -107,6 +133,7 @@ public class ContestScoreboardManager {
 
         // 获取当前登录的用户
         AccountProfile userRolesVo = (AccountProfile) SecurityUtils.getSubject().getPrincipal();
+        validateOutsideScoreboardVpAccess(contest, userRolesVo, new Date());
 
         // 超级管理员或者该比赛的创建者，则为比赛管理者
         boolean isRoot = false;
